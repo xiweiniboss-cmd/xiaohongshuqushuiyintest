@@ -843,8 +843,9 @@ async function doParse() {
     $('statusText').textContent = '正在解析，请稍候…';
     let apiUrl = '/api/parse?url=' + encodeURIComponent(text);
     if (deviceId) apiUrl += '&deviceId=' + encodeURIComponent(deviceId);
-    if (tsToken) apiUrl += '&turnstile=' + encodeURIComponent(tsToken);
-    const r = await fetch(apiUrl, { headers: jxParseHeaders() });
+    var headers = jxParseHeaders();
+    if (tsToken) headers['X-Turnstile-Token'] = tsToken;
+    const r = await fetch(apiUrl, { headers: headers });
     const ct = r.headers.get('content-type') || '';
     const bodyText = await r.text();
     // Safari 对非 JSON 调用 .json() 会报看不懂的英文错，这里先拦截并给中文指引

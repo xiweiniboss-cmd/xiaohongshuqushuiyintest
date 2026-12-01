@@ -46,9 +46,9 @@ function rlWithTimeout(p, ms) {
 const RL_BUSY = { ok: false, status: 503, msg: '服务繁忙，请稍后再试' };
 function rlDeny(now, last, used, limit = RL_DAILY_LIMIT, cooldownSecs = RL_COOLDOWN_SECS) {
   const reset = Math.ceil((86400000 - ((now + 8 * 3600000) % 86400000)) / 1000);
-  if (used >= limit) return { ok: false, status: 429, retryAfter: reset, msg: '今日解析次数已用完（' + limit + ' 次），明天再来吧' };
-  if (cooldownSecs > 0 && last && now - last < cooldownSecs * 1000) {
-    const wait = Math.min(reset, Math.ceil((last + cooldownSecs * 1000 - now) / 1000));
+  const wait = Math.max(0, Math.ceil((last + cooldownSecs * 1000 - now) / 1000));
+  if (used >= limit) return { ok: false, status: 429, retryAfter: Math.max(reset, wait), msg: '今日解析次数已用完（' + limit + ' 次），明天再来吧' };
+  if (cooldownSecs > 0 && wait > 0) {
     return { ok: false, status: 429, retryAfter: wait, msg: '解析太频繁，请 ' + wait + ' 秒后再试' };
   }
   return null;
@@ -57,16 +57,23 @@ async function rateTake(env, site, rawIp, limit = RL_DAILY_LIMIT, cooldownSecs =
   const ip = ipLimitKey(rawIp);
   if (!ip) return RL_BUSY;
   const now = Date.now();
-  const k = site + ':' + ip + ':' + rlDate(now);
+  const prefix = site + ':' + ip + ':';
+  const k = prefix + rlDate(now);
+  const cutoff = now - cooldownSecs * 1000;
+  const lowerKey = prefix + rlDate(cutoff);
+  const upperKey = prefix + '~'; // 日期后缀为 ISO 格式，此主键范围只查同一网络。
   const db = env && env.PARSE_DB;
   if (db && typeof db.prepare === 'function') {
     try {
       const got = await rlWithTimeout(db.prepare(
-        'INSERT INTO rate_counter (k, n, last, exp) VALUES (?, 1, ?, ?) ON CONFLICT(k) DO UPDATE SET n = n + 1, last = excluded.last ' +
-        'WHERE rate_counter.last <= ? AND rate_counter.n < ? RETURNING n'
-      ).bind(k, now, now + 2 * 86400000, now - cooldownSecs * 1000, limit).first(), RL_TIMEOUT_MS);
+        'INSERT INTO rate_counter (k, n, last, exp) SELECT ?, 1, ?, ? WHERE NOT EXISTS ' +
+        '(SELECT 1 FROM rate_counter WHERE k >= ? AND k < ? AND last > ?) ' +
+        'ON CONFLICT(k) DO UPDATE SET n = n + 1, last = excluded.last WHERE rate_counter.n < ? RETURNING n'
+      ).bind(k, now, now + 2 * 86400000, lowerKey, upperKey, cutoff, limit).first(), RL_TIMEOUT_MS);
       if (got) return { ok: true };
-      const cur = await rlWithTimeout(db.prepare('SELECT n, last FROM rate_counter WHERE k = ?').bind(k).first(), RL_TIMEOUT_MS);
+      const cur = await rlWithTimeout(db.prepare(
+        'SELECT (SELECT n FROM rate_counter WHERE k = ?) AS n, MAX(last) AS last FROM rate_counter WHERE k >= ? AND k < ?'
+      ).bind(k, lowerKey, upperKey).first(), RL_TIMEOUT_MS);
       return rlDeny(now, Number(cur && cur.last) || 0, Number(cur && cur.n) || 0, limit, cooldownSecs) || { ok: false, status: 429, retryAfter: 1, msg: '解析太频繁，请稍后再试' };
     } catch (e) { return RL_BUSY; } // D1 挂了 / 超时：拒绝，不退回 KV
   }
@@ -724,7 +731,9 @@ async function handleParse(request, env) {
     const debug = reqUrl.searchParams.get('debug') === '1' && (await isAdmin(request, env));
     const parseIp = request.headers.get('cf-connecting-ip') || '';
     // 解析接口人机验证（配了 TURNSTILE_SECRET_KEY 才生效）
-    const tsDeny = await turnstileGate(env, reqUrl.searchParams.get('turnstile') || '', request);
+    const token = request.headers.get('X-Turnstile-Token') || '';
+    if (!token && reqUrl.searchParams.has('turnstile')) return json({ ok: false, error: '请刷新页面后重新完成人机验证' }, 400);
+    const tsDeny = await turnstileGate(env, token, request);
     if (tsDeny) return tsDeny;
   // 频控：冷却 60 秒 + 每 IP 每天 20 次。解析前原子占坑（D1），并发打不穿，失败也算一次
   const deviceId = new URL(request.url).searchParams.get('deviceId') || '';
