@@ -360,7 +360,7 @@ body {
       <div class="brand-name">小红书解析</div>
       <div class="brand-sub">原图和视频，存进相册</div>
     </div>
-    <div class="quota-chip">今日剩余 <b id="quotaCount">-</b> 次</div>
+    <div class="quota-chip">当前网络今日剩余 <b id="quotaCount">-</b> 次</div>
   </header>
 
   <section class="hero">
@@ -1123,14 +1123,9 @@ $('fbSubmit').onclick = async () => {
 function refreshQuota(){
   var el = document.getElementById('quotaCount');
   if (!el) return;
-  var qurl = '/api/parse-quota';
-  try {
-    var did = localStorage.getItem('device_id');
-    if (did) qurl += '?deviceId=' + encodeURIComponent(did);
-  } catch(e){}
-  fetch(qurl).then(function(r){ return r.json(); }).then(function(j){
-    if (j && j.ok && typeof j.remaining === 'number') el.textContent = j.remaining;
-  }).catch(function(){});
+  fetch('/api/parse-quota').then(function(r){ return r.json(); }).then(function(j){
+    el.textContent = j && j.ok && typeof j.remaining === 'number' ? j.remaining : '-';
+  }).catch(function(){ el.textContent = '-'; });
 }
 if (document.readyState === 'loading') {
   document.addEventListener('DOMContentLoaded', function(){ refreshQuota(); setTimeout(refreshQuota, 1500); });
