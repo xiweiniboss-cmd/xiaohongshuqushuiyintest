@@ -123,3 +123,68 @@ for (const [text, path] of [
     }), '链接不该带中文：' + grabbed.join('\n'));
   });
 }
+
+function installImageNoteMock(t, upstream) {
+  const prior = globalThis.fetch;
+  t.after(() => { globalThis.fetch = prior; });
+  const requests = [];
+  const link = 'https://xhslink.cn/o/' + (process.env.XHS_REGRESSION_SHORT_ID || 'fixture-image-note');
+  const id = process.env.XHS_REGRESSION_NOTE_ID || NOTE;
+  globalThis.fetch = async (url, init) => {
+    const target = new URL(url);
+    if (target.hostname === 'xhslink.cn') {
+      return new Response(null, { status: 302, headers: {
+        location: 'https://www.xiaohongshu.com/discovery/item/' + id +
+          '?app_platform=ios&type=normal&xsec_token=token%2B%3D&xsec_source=app_share&share_id=not-needed',
+      } });
+    }
+    assert.equal(target.hostname, 'redfox.hk');
+    const call = { path: target.pathname, body: JSON.parse(init.body) };
+    requests.push(call);
+    return Response.json(upstream(call, requests.length));
+  };
+  return { requests, link, id };
+}
+
+test('图文短链先走笔记详情，保留 App 的令牌与分享来源', async (t) => {
+  const { requests, link, id } = installImageNoteMock(t, () => ({
+    code: 2000,
+    data: { workTitle: '图文笔记', workImages: [{ urlDefault: 'https://sns-img-qc.xhscdn.com/photo' }] },
+  }));
+  const r = await parse('笔记分享 ' + link + ' 打开【小红书】');
+  assert.equal(r.status, 200);
+  assert.deepEqual(requests, [{
+    path: '/story/api/xhsUser/queryWorkDetail',
+    body: {
+      workLink: 'https://www.xiaohongshu.com/explore/' + id + '?xsec_token=token%2B%3D&xsec_source=app_share',
+      source: 'xhs-dl-pages',
+    },
+  }]);
+  const body = JSON.parse(r.body);
+  assert.equal(body.type, 'image');
+  assert.equal(body.note_id, id);
+  assert.equal(body.title, '图文笔记');
+  assert.deepEqual(body.images.map((im) => im.url_webp), ['https://sns-img-qc.xhscdn.com/photo']);
+});
+
+test('图文首次未返回正文图片时用 ID 查询，不把头像当成解析结果', async (t) => {
+  const { requests, link, id } = installImageNoteMock(t, (_, n) => ({
+    code: 2000,
+    data: n === 1 ? { avatar: 'https://sns-img-qc.xhscdn.com/avatar' } :
+      { imageList: ['https://sns-img-qc.xhscdn.com/photo'] },
+  }));
+  const r = await parse(link);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[1].path, '/story/api/xhsUser/queryWorkDetail');
+  assert.equal(requests[1].body.workId, id);
+  assert.deepEqual(JSON.parse(r.body).images.map((im) => im.url_webp), ['https://sns-img-qc.xhscdn.com/photo']);
+});
+
+test('图文上游无图片：提示正确阶段，不返回上游原始消息或分享令牌', async (t) => {
+  const { requests, link } = installImageNoteMock(t, () => ({ code: 5000, msg: 'provider internal data' }));
+  const r = await parse(link);
+  assert.equal(JSON.parse(r.body).ok, false);
+  assert.match(JSON.parse(r.body).error, /已识别为小红书图文笔记/);
+  assert.doesNotMatch(r.body, /provider internal data|token%/);
+  assert.ok(requests.length <= 5);
+});
