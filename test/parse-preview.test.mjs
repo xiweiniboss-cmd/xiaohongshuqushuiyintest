@@ -29,10 +29,10 @@ function fakeD1(migrated) {
   } };
 }
 let ipN = 10;
-async function run(d1, data) {
+async function run(d1, data, failure) {
   const jobs = []; const ctx = { waitUntil: (p) => jobs.push(p) };
   const orig = globalThis.fetch;
-  globalThis.fetch = async (u) => String(u && u.url ? u.url : u).includes('/story/api/') ? new Response(JSON.stringify({ code: 2000, data })) : new Response('', { status: 404 });
+  globalThis.fetch = async (u) => String(u && u.url ? u.url : u).includes('/story/api/') ? (failure?.() || new Response(JSON.stringify({ code: 2000, data }))) : new Response('', { status: 404 });
   try {
     const r = new Request('https://example-site.pages.dev/api/parse?url=' + encodeURIComponent(LINK), { headers: { 'cf-connecting-ip': '198.51.100.' + (ipN++), 'x-device-id': '11111111-2222-4333-8444-555555555555' } });
     Object.defineProperty(r, 'cf', { value: { country: 'CN' } });
@@ -58,4 +58,35 @@ test('线上库还没迁移：照样记一行（退回旧列），解析响应�
   const rows = d1.db.prepare('SELECT ok FROM parse_log').all();
   assert.equal(rows.length, 1);
   assert.equal(rows[0].ok, 1);
+});
+
+
+test('上游鉴权失败保留准确后台状态码，但不会公开或记录原始响应', async () => {
+  const d1 = fakeD1(true);
+  let calls = 0;
+  const r = await run(d1, null, () => {
+    calls++;
+    return Response.json({ code: '4001', msg: 'sensitive literal https://example.org/?secret=abc' });
+  });
+  const result = await r.json();
+  assert.equal(result.ok, false);
+  assert.match(result.error, /上游凭证验证失败/);
+  assert.equal(calls, 1, '确定凭证失败时不再尝试其他计费请求');
+  const row = d1.db.prepare('SELECT ok, reason FROM parse_log').get();
+  assert.equal(row.ok, 0);
+  assert.equal(row.reason, 'XHS note:other:no_token / download:auth:200:4001');
+  assert.doesNotMatch(JSON.stringify([result, row]), /sensitive literal|secret=abc/);
+});
+
+test('网关直接返回非 JSON 的 429 仍给出上游限流提示', async () => {
+  const d1 = fakeD1(true);
+  let calls = 0;
+  const r = await run(d1, null, () => {
+    calls++;
+    return new Response('slow down', { status: 429 });
+  });
+  assert.match((await r.json()).error, /上游解析服务暂时限流/);
+  assert.equal(calls, 1);
+  const row = d1.db.prepare('SELECT reason FROM parse_log').get();
+  assert.match(row.reason, /rate_limit:429/);
 });
