@@ -471,13 +471,15 @@ function pickImageUrl(item) {
     item.download_url ||
     item.downloadUrl ||
     item.origin_url ||
+    item.urlDefault ||
+    item.urlPre ||
     item.src ||
     item.link ||
     null
   );
 }
 
-function extractImages(data) {
+function extractImages(data, allowDeepFallback = true) {
   const out = [];
   const seen = new Set();
   const push = (u) => {
@@ -491,6 +493,8 @@ function extractImages(data) {
     'images_list',
     'image_list',
     'imageList',
+    'workImages',
+    'workImageList',
     'images',
     'pic_list',
     'resources',
@@ -501,7 +505,7 @@ function extractImages(data) {
     const list = data[key];
     if (Array.isArray(list)) for (const item of list) push(pickImageUrl(item));
   }
-  if (!out.length) {
+  if (!out.length && allowDeepFallback) {
     // 兜底：深搜图片 CDN 链接
     for (const u of deepFindUrls(data)) {
       if (
@@ -628,12 +632,13 @@ async function parseShareViaRedFox(shareText, apiKey, debug) {
       };
       dbg.push({ url: shortU(url), ok2000: true, shape: shape(data, 0) });
     }
+    if (!data || typeof data !== 'object') throw new Error(label + '未返回媒体地址');
     const title = cleanTitle(data.title || data.desc, 'xhs_note');
     const desc = String(data.desc || data.content || data.title || '');
-    const vurl = extractVideoUrl(data);
+    const vurl = isImageNote ? '' : extractVideoUrl(data);
     if (vurl)
       return { type: 'video', note_id: extractNoteId(url) || '', title, desc, cover: pickCover(data), video_url: vurl };
-    const images = extractImages(data);
+    const images = extractImages(data, !isImageNote);
     if (images.length)
       return { type: 'image', note_id: extractNoteId(url) || '', title, desc, cover: pickCover(data), images };
     throw new Error(label + '未返回媒体地址');
@@ -653,26 +658,55 @@ async function parseShareViaRedFox(shareText, apiKey, debug) {
     }
   }
 
-  // 路线一：小红书专用下载接口。优先带 xsec_token 的完整链接（RedFox 要求的格式），
-  // 其次原始短链（RedFox 自己解析跳转），最后无 token 的标准链接
-  const urls = [];
-  // 把第一跳 URL 里的 xsec_token 提出来，拼成 RedFox 示例中的标准格式
-  // https://www.xiaohongshu.com/explore/{id}?xsec_token=xxx&xsec_source=pc_feed
-  if (fullUrl && noteId) {
+  const noteLink = noteId ? new URL('https://www.xiaohongshu.com/explore/' + noteId) : null;
+  const sourceUrl = fullUrl && noteId ? new URL(fullUrl) : null;
+  const token = sourceUrl?.searchParams.get('xsec_token');
+  const isImageNote = sourceUrl?.searchParams.get('type') === 'normal';
+  if (token) {
+    noteLink.searchParams.set('xsec_token', token);
+    const source = sourceUrl.searchParams.get('xsec_source');
+    if (source) noteLink.searchParams.set('xsec_source', source);
+  }
+
+  const tryDetail = async (body) => {
     try {
-      const token = new URL(fullUrl).searchParams.get('xsec_token');
-      if (token) {
-        urls.push(
-          `https://www.xiaohongshu.com/explore/${noteId}?xsec_token=${encodeURIComponent(token)}&xsec_source=pc_feed`
-        );
+      const data = await redfoxPost('/story/api/xhsUser/queryWorkDetail', apiKey, body);
+      if (data && typeof data === 'object') {
+        const title = cleanTitle(data.title || data.workTitle || data.desc, 'xhs_' + noteId);
+        const desc = String(data.desc || data.workDesc || data.content || data.title || data.workTitle || '');
+        const vurl = isImageNote ? '' : extractVideoUrl(data);
+        if (vurl) return { type: 'video', note_id: noteId, title, desc, cover: pickCover(data), video_url: vurl };
+        const images = extractImages(data, !isImageNote);
+        if (images.length) return { type: 'image', note_id: noteId, title, desc, cover: pickCover(data), images };
       }
-    } catch {
-      /* ignore */
+      errors.push('笔记详情未返回媒体地址');
+    } catch (e) {
+      if (isBillable(e)) throw e;
+      errors.push('笔记详情：' + e.message);
     }
+    return null;
+  };
+
+  // App 分享的 type=normal 是图文，先用笔记详情，而不是先走视频接口。
+  // 优先把真实分享上下文传给上游；按 ID 查询保留为兜底。
+  if (isImageNote && noteId) {
+    if (token) {
+      const media = await tryDetail({ workLink: noteLink.href });
+      if (media) return media;
+    }
+    const media = await tryDetail({ workId: noteId });
+    if (media) return media;
+  }
+
+  const urls = [];
+  if (token) {
+    const pcLink = new URL(noteLink);
+    pcLink.searchParams.set('xsec_source', 'pc_feed');
+    urls.push(pcLink.href);
   }
   if (fullUrl && !urls.includes(fullUrl)) urls.push(fullUrl);
   if (!urls.includes(originalUrl)) urls.push(originalUrl);
-  if (noteId) {
+  if (noteId && !isImageNote) {
     const canon = `https://www.xiaohongshu.com/explore/${noteId}`;
     if (!urls.includes(canon)) urls.push(canon);
   }
@@ -680,33 +714,21 @@ async function parseShareViaRedFox(shareText, apiKey, debug) {
     try {
       return await tryDownload('', u);
     } catch (e) {
-      if (isBillable(e)) throw e; // 鉴权/余额/限流直接抛，不再浪费调用
+      if (isBillable(e)) throw e;
       errors.push('下载接口：' + e.message);
     }
   }
 
-  // 路线二：笔记详情接口（优质库）
-  if (noteId) {
-    try {
-      const data = await redfoxPost('/story/api/xhsUser/queryWorkDetail', apiKey, { workId: noteId });
-      const title = cleanTitle(data.title || data.desc, 'xhs_' + noteId);
-      const desc = String(data.desc || data.content || data.title || '');
-      const vurl = extractVideoUrl(data);
-      if (vurl) return { type: 'video', note_id: noteId, title, desc, cover: pickCover(data), video_url: vurl };
-      const images = extractImages(data);
-      if (images.length) return { type: 'image', note_id: noteId, title, desc, cover: pickCover(data), images };
-      errors.push('笔记详情未返回媒体地址');
-    } catch (e) {
-      if (isBillable(e)) throw e;
-      errors.push('笔记详情：' + e.message);
-    }
-  } else {
+  if (noteId && !isImageNote) {
+    const media = await tryDetail({ workId: noteId });
+    if (media) return media;
+  } else if (!noteId) {
     errors.push('未能从链接中识别笔记 ID');
   }
 
   throw Object.assign(
     new Error(errors.join('；') || '解析失败（笔记可能已删除或设为私密）'),
-    debug ? { debug: dbg } : {}
+    { ...(debug ? { debug: dbg } : {}), imageNote: isImageNote }
   );
 }
 
@@ -795,6 +817,7 @@ async function handleParse(request, env) {
     return json({ ok: true, ...result });
   } catch (e) {
     const out = { ok: false, error: '解析失败，请检查分享链接或稍后重试' };
+    if (e.imageNote) out.error = '已识别为小红书图文笔记，但上游未返回可下载的图片';
     if (e.debug) out.debug = e.debug;
     return json(out);
   }
