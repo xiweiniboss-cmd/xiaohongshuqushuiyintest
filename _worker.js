@@ -406,7 +406,13 @@ function deepFindUrls(obj, out = [], seenObjs = new Set()) {
 
 /* ================= RedFoxHub ================= */
 // 鉴权：请求头 REDFOX_API_KEY；成功码 code=2000；data 为业务数据
-async function redfoxPost(path, apiKey, body) {
+function redfoxFailure(kind, msg) {
+  return Object.assign(new Error(msg), { redfoxFailure: kind });
+}
+async function redfoxPost(path, apiKey, body, trace) {
+  const stage = path.endsWith('/queryWorkDetail') ? 'detail' : 'download';
+  let http = 0;
+  let code;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 25000);
   try {
@@ -421,27 +427,35 @@ async function redfoxPost(path, apiKey, body) {
       body: JSON.stringify({ ...body, source: 'xhs-dl-pages' }),
       signal: ctrl.signal,
     });
-    const text = await resp.text();
-    let j = null;
+    http = resp.status;
+    if (http === 401) throw redfoxFailure('auth', 'RedFoxHub API Key 无效');
+    if (http === 429) throw redfoxFailure('rate_limit', 'RedFoxHub 请求太频繁');
+    const bodyText = await resp.text();
+    let j;
     try {
-      j = JSON.parse(text);
+      j = JSON.parse(bodyText);
     } catch {
-      throw new Error('RedFoxHub 返回了非 JSON 数据（HTTP ' + resp.status + '）');
+      throw redfoxFailure('invalid_response', 'RedFoxHub 返回了非 JSON 数据');
     }
-    if (resp.status === 401)
-      throw new Error('RedFoxHub API Key 无效，请检查环境变量 REDFOX_API_KEY 是否正确');
-    if (resp.status === 429) throw new Error('请求太频繁，请稍后重试');
-    const code = j.code;
+    if (!j || typeof j !== 'object')
+      throw redfoxFailure('invalid_response', 'RedFoxHub 返回了无效数据');
+    const wireCode = j.code;
+    if (/^[0-9]{1,6}$/.test(String(wireCode))) code = Number(wireCode);
     const msg = String(j.msg || j.message || '');
-    if (code && code !== 2000) {
-      if (code === 401 || code === 4001)
-        throw new Error('RedFoxHub 鉴权失败：' + msg);
-      if (/余额|balance|insufficient|欠费/i.test(msg))
-        throw new Error('RedFoxHub 余额不足，请前往 redfox.hk 控制台充值后再试');
-      throw new Error('RedFoxHub：' + (msg || 'code=' + code));
-    }
-    if (!resp.ok) throw new Error('RedFoxHub 请求失败（HTTP ' + resp.status + '）' + (msg ? '：' + msg : ''));
+    if (code === 401 || code === 4001)
+      throw redfoxFailure('auth', 'RedFoxHub 鉴权失败');
+    if (/余额不足|balance.{0,12}insufficient|insufficient.{0,12}balance|欠费/i.test(msg))
+      throw redfoxFailure('balance', 'RedFoxHub 余额不足');
+    if (http === 403)
+      throw redfoxFailure('permission', 'RedFoxHub 拒绝此接口请求');
+    if (!resp.ok || (wireCode && code !== 2000 && code !== 0))
+      throw redfoxFailure('rejected', 'RedFoxHub 未接受此次解析请求');
+    trace?.push(stage + ':ok:' + http + ':' + (code ?? '-'));
     return j.data !== undefined ? j.data : j;
+  } catch (e) {
+    const kind = e.redfoxFailure || (ctrl.signal.aborted ? 'timeout' : 'network');
+    trace?.push(stage + ':' + kind + ':' + (http || '-') + ':' + (code ?? '-'));
+    throw e.redfoxFailure ? e : redfoxFailure(kind, 'RedFoxHub 请求未完成');
   } finally {
     clearTimeout(timer);
   }
@@ -587,7 +601,7 @@ async function resolveNoteId(shareText) {
   return { noteId, noteUrl: url };
 }
 
-async function parseShareViaRedFox(shareText, apiKey, debug) {
+async function parseShareViaRedFox(shareText, apiKey, debug, trace) {
   const originalUrl = extractFirstUrl(shareText); // 先校验链接有效性，避免无效输入浪费计费调用
   const errors = [];
   const dbg = [];
@@ -602,7 +616,7 @@ async function parseShareViaRedFox(shareText, apiKey, debug) {
   const tryDownload = async (label, url) => {
     let data;
     try {
-      data = await redfoxPost('/story/api/parseWork/videoDownload/xhs', apiKey, { url });
+      data = await redfoxPost('/story/api/parseWork/videoDownload/xhs', apiKey, { url }, trace);
     } catch (e) {
       if (debug) dbg.push({ url: shortU(url), fail: String(e.message).slice(0, 140) });
       throw e;
@@ -643,7 +657,7 @@ async function parseShareViaRedFox(shareText, apiKey, debug) {
       return { type: 'image', note_id: extractNoteId(url) || '', title, desc, cover: pickCover(data), images };
     throw new Error(label + '未返回媒体地址');
   };
-  const isBillable = (e) => /API Key|鉴权|余额|频繁/.test(e.message);
+  const isBillable = (e) => ['auth', 'balance', 'rate_limit'].includes(e.redfoxFailure);
 
   // 先免费拿 noteId 和完整跳转 URL（只看跳转第一跳，不走到登录页；完整 URL 自带 xsec_token）
   let noteId = extractNoteId(originalUrl);
@@ -662,6 +676,7 @@ async function parseShareViaRedFox(shareText, apiKey, debug) {
   const sourceUrl = fullUrl && noteId ? new URL(fullUrl) : null;
   const token = sourceUrl?.searchParams.get('xsec_token');
   const isImageNote = sourceUrl?.searchParams.get('type') === 'normal';
+  trace?.push(!noteId ? 'note:unresolved' : 'note:' + (isImageNote ? 'image' : 'other') + ':' + (token ? 'token' : 'no_token'));
   if (token) {
     noteLink.searchParams.set('xsec_token', token);
     const source = sourceUrl.searchParams.get('xsec_source');
@@ -670,7 +685,7 @@ async function parseShareViaRedFox(shareText, apiKey, debug) {
 
   const tryDetail = async (body) => {
     try {
-      const data = await redfoxPost('/story/api/xhsUser/queryWorkDetail', apiKey, body);
+      const data = await redfoxPost('/story/api/xhsUser/queryWorkDetail', apiKey, body, trace);
       if (data && typeof data === 'object') {
         const title = cleanTitle(data.title || data.workTitle || data.desc, 'xhs_' + noteId);
         const desc = String(data.desc || data.workDesc || data.content || data.title || data.workTitle || '');
@@ -733,6 +748,7 @@ async function parseShareViaRedFox(shareText, apiKey, debug) {
 }
 
 async function handleParse(request, env) {
+  const trace = [];
   try {
     const apiKey = (env.REDFOX_API_KEY || '').trim();
     if (!apiKey) return json({ ok: false, error: '解析服务暂不可用，请稍后重试' }, 503);
@@ -767,7 +783,7 @@ async function handleParse(request, env) {
   }
 
     plPass(request); // 人机验证 + 冷却 + 每日次数都过了：这次解析才记进 D1 parse_log
-    const result = await parseShareViaRedFox(shareText, apiKey, debug);
+    const result = await parseShareViaRedFox(shareText, apiKey, debug, trace);
     // 预览卡片（allfeedback「解析记录」）：封面（没有就用第一张图）/ 标题（文件名兜底 xhs_… 时改用正文）/ 类型
     {
       const imgs = Array.isArray(result.images) ? result.images : [];
@@ -818,7 +834,14 @@ async function handleParse(request, env) {
   } catch (e) {
     const out = { ok: false, error: '解析失败，请检查分享链接或稍后重试' };
     if (e.imageNote) out.error = '已识别为小红书图文笔记，但上游未返回可下载的图片';
+    const upstreamMessages = {
+      auth: '解析服务的上游凭证验证失败，请联系站长',
+      balance: '解析服务的上游余额不足，请联系站长',
+      rate_limit: '上游解析服务暂时限流，请稍后重试',
+    };
+    if (upstreamMessages[e.redfoxFailure]) out.error = upstreamMessages[e.redfoxFailure];
     if (e.debug) out.debug = e.debug;
+    if (trace.length) PL_FAILURE_TRACE.set(request, 'XHS ' + trace.join(' / '));
     return json(out);
   }
 }
@@ -1582,6 +1605,8 @@ const PL_KEEP_PARAMS = new Set(['v', 'p', 'id', 'vid', 'bvid', 'aid', 'aweme_id'
 const PL_URL_RE = /https?:\/\/[^\s"'<>\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+/gi;
 const PL_PASSED = new WeakSet();
 const PL_META = new WeakMap();
+// 仅后台失败日志：固定阶段名与状态码，不持久化原始上游消息、链接或凭证。
+const PL_FAILURE_TRACE = new WeakMap();
 const PL_MEDIA = new Set(['video', 'image', 'images', 'mix', 'audio', 'live']);
 const PL_NOCOL_RETRY_MS = 600000;
 const PL_COLS = 'ts, site, url, ok, status, reason, ip, country, region, city, device_id, fp, ua';
@@ -1839,7 +1864,7 @@ function createParseLog(site, opts) {
           // 微博 code=200 但 msg='empty'（没有图片 / 视频）也算失败（v3 起并入原件，以前只在微博站的副本里）
           const empty = !!(body && body.code === 200 && body.msg === 'empty');
           const failed = empty || status >= 300 || !!(body && (body.ok === false || (typeof body.code === 'number' && body.code !== 0 && body.code !== 200)));
-          const msg = empty ? '没有解析到图片或视频' : failed ? plScrub((body && (body.error || body.msg || body.message)) || ('HTTP ' + status)) : '';
+          const msg = empty ? '没有解析到图片或视频' : failed ? plScrub(PL_FAILURE_TRACE.get(request) || (body && (body.error || body.msg || body.message)) || ('HTTP ' + status)) : '';
           const meta = failed ? null : PL_META.get(request) || null;
           await write(env, ctx, { ...row, ok: !failed, status, reason: msg, meta });
         })().catch(() => {});
