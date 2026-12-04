@@ -872,7 +872,7 @@ async function handleMedia(request) {
   }
   if (!/^https?:$/.test(new URL(target).protocol) || !hostMatches(host, XHS_MEDIA_HOSTS)) return new Response('host not allowed', { status: 403 });
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 30000);
+  const timer = setTimeout(() => ctrl.abort(), download ? 30000 : 12000);
   try {
     // 转发合法的 Range（拖进度条 / 大小探测）；手动跟随跳转，每一跳都重新校验域名
     const range = request.headers.get('range') || '';

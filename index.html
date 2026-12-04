@@ -907,7 +907,7 @@ function renderResult(data) {
       <div class="grid" id="imgGrid">` +
       data.images.map((img, i) =>
         `<div class="thumb" data-i="${i}">
-           <img loading="lazy" src="${mediaProxy(img.url_webp)}" data-direct="${esc(img.url_webp)}" alt="图${i + 1}">
+           <img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(img.url_webp)}" data-proxy="${esc(mediaProxy(img.url_webp))}" alt="图${i + 1}">
            <button class="dl" data-i="${i}">保存</button>
          </div>`).join('') +
       `</div>
@@ -931,11 +931,11 @@ function renderResult(data) {
     $('copyVLink').onclick = () => copyText(data.video_url, '视频直链已复制');
     $('openVLink').onclick = () => openHttp(data.video_url);
   } else {
-    // 缩略图代理失败回退直链
+    // 缩略图优先走直链，失败再回退代理
     box.querySelectorAll('.thumb img').forEach((im) => {
       im.addEventListener('error', function h() {
         im.removeEventListener('error', h);
-        im.src = im.dataset.direct;
+        if (im.dataset.proxy) im.src = im.dataset.proxy;
       }, { once: true });
       im.parentElement.addEventListener('click', (e) => {
         const i = +e.currentTarget.dataset.i;
@@ -952,8 +952,10 @@ function openLightbox(i) {
   lbIndex = i;
   const img = currentData.images[i];
   const el = $('lbImg');
-  el.src = mediaProxy(img.url_png);
-  el.onerror = () => { el.onerror = null; el.src = img.url_png; };
+  const previewUrl = img.url_webp || img.url_png;
+  el.referrerPolicy = 'no-referrer';
+  el.onerror = () => { el.onerror = null; el.src = mediaProxy(previewUrl); };
+  el.src = previewUrl;
   $('lightbox').classList.add('show');
 }
 $('lbClose').onclick = () => $('lightbox').classList.remove('show');
