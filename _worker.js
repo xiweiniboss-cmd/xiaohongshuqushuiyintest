@@ -969,347 +969,7 @@ async function handleDiag(request, env) {
   }
 }
 
-/* ================= 反馈系统（KV 存储 + 管理后台） ================= */
-// 需要：Pages → Settings → Bindings 添加 KV 命名空间，变量名 FEEDBACK_KV；
-// 环境变量 FEEDBACK_ADMIN_KEY 设为你的管理密码。
-// 提交：POST /api/feedback {message, contact?, page?}
-// 查看：GET /admin?key=你的管理密码
-
-// 反馈字段长度：message 只算用户自己写的；问题类型 kind、当前输入 link 单独存
-const FB_MSG_MAX = 2000;
-const FB_LEGACY_MAX = 3000; // 兼容旧前端把类型和链接拼进 message
-const FB_KIND_MAX = 20;
-const FB_LINK_MAX = 800;
-const FB_FILE_MAX = 20 * 1024 * 1024;
-// page 只收 http/https 地址，其他（javascript: 等）直接丢掉
-function fbSafePage(p) {
-  p = String(p || '').trim().slice(0, 200);
-  try {
-    const u = new URL(p);
-    return u.protocol === 'https:' || u.protocol === 'http:' ? p : '';
-  } catch {
-    return '';
-  }
-}
-async function handleFeedbackSubmit(request, env) {
-  if (!env.FEEDBACK_KV) return json({ ok: false, error: '反馈功能暂未启用' }, 500);
-  const ct = request.headers.get('content-type') || '';
-  let message = '',
-    contact = '',
-    page = '',
-    kind = '',
-    link = '',
-    tsToken = '',
-    files = [];
-  const pick = (get) => {
-    message = String(get('message') || '').trim();
-    contact = String(get('contact') || '').trim().slice(0, 120);
-    page = String(get('page') || '');
-    kind = String(get('kind') || '').replace(/[\r\n]+/g, ' ').trim().slice(0, FB_KIND_MAX);
-    link = String(get('link') || '').trim().slice(0, FB_LINK_MAX);
-  };
-  if (ct.includes('multipart/form-data')) {
-    let form;
-    try {
-      form = await request.formData();
-    } catch {
-      return json({ ok: false, error: '请求格式错误' }, 400);
-    }
-    pick((k) => form.get(k));
-    tsToken = String(form.get('cf-turnstile-response') || '');
-    files = form.getAll('files').filter((f) => f && typeof f !== 'string' && f.size > 0);
-  } else {
-    let body;
-    try {
-      body = await request.json();
-    } catch {
-      return json({ ok: false, error: '请求格式错误' }, 400);
-    }
-    if (!body || typeof body !== 'object') return json({ ok: false, error: '请求格式错误' }, 400);
-    pick((k) => body[k]);
-    tsToken = String(body['cf-turnstile-response'] || body.tsToken || '');
-  }
-  page = fbSafePage(page);
-  if (!message && kind) message = '（未写具体描述）';
-  if (!message) return json({ ok: false, error: '请填写反馈内容' }, 400);
-  // 2000 字只算用户自己写的内容；旧前端会把问题类型和链接拼进 message，没带 kind/link 时放宽到 3000
-  const msgMax = kind || link ? FB_MSG_MAX : FB_LEGACY_MAX;
-  if (message.length > msgMax) return json({ ok: false, error: '内容太长，请精简到 2000 字以内' }, 400);
-  // 附件先全部校验（数量 / 类型 / 大小），一个不合格就整单拒绝，不会先传一半
-  if (files.length > 3) return json({ ok: false, error: '最多上传 3 个附件' }, 400);
-  for (const f of files) {
-    if (!SAFE_ATTACH_TYPE.test(f.type || '')) return json({ ok: false, error: '只支持图片和视频附件' }, 400);
-    if (f.size > FB_FILE_MAX) return json({ ok: false, error: '单个附件不能超过 20MB' }, 400);
-  }
-
-  const tsSecret = String(env.TURNSTILE_SECRET_KEY || '').trim();
-  if (tsSecret) {
-    if (!tsToken) return json({ ok: false, error: '请先完成人机验证' }, 400);
-    const tsOk = await verifyTurnstile(tsToken, tsSecret, request);
-    if (!tsOk) return json({ ok: false, error: '人机验证未通过，请重试' }, 403);
-  }
-
-  const COOLDOWN_SECS = 600;
-  const clientIp = request.headers.get('cf-connecting-ip') || '';
-  const coolKey = clientIp ? 'cool_xhs_' + ipLimitKey(clientIp) : '';
-  if (coolKey) {
-    let lastTs = null;
-    try { lastTs = await env.FEEDBACK_KV.get(coolKey); } catch {} // KV 读失败不挡用户
-    if (lastTs) {
-      const remain = COOLDOWN_SECS - Math.floor((Date.now() - Number(lastTs)) / 1000);
-      if (remain > 0)
-        return json(
-          { ok: false, error: `提交太频繁，请 ${Math.max(1, Math.ceil(remain / 60))} 分钟后再试` },
-          429
-        );
-    }
-  }
-
-  const id = 'fb_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
-  const attachments = [];
-  const uploaded = [];
-  // 任何一步存储失败：把这次已经传上去的附件删掉，返回 JSON 错误（不再抛异常变成 Cloudflare 错误页）
-  const cleanup = async () => {
-    for (const k of uploaded) {
-      try { await env.FEEDBACK_BUCKET.delete(k); } catch {}
-    }
-  };
-  const storageFail = () => json({ ok: false, code: 'STORAGE_FAILED', error: '存储失败，请稍后重试' }, 500);
-  if (files.length) {
-    if (!env.FEEDBACK_BUCKET) return json({ ok: false, error: '附件功能暂未启用' }, 500);
-    try {
-      for (const f of files) {
-        const type = f.type || '';
-        const ext =
-          (String(f.name || '').split('.').pop() || 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 8) ||
-          'bin';
-        const key = `fb/${id}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
-        await env.FEEDBACK_BUCKET.put(key, f.stream(), {
-          httpMetadata: { contentType: type },
-        });
-        uploaded.push(key);
-        attachments.push({ key, type, name: String(f.name || '').slice(0, 80), size: f.size });
-      }
-    } catch {
-      await cleanup();
-      return storageFail();
-    }
-  }
-
-  const record = {
-    id,
-    message: message.slice(0, msgMax),
-    kind,
-    link,
-    contact,
-    page,
-    attachments,
-    ua: (request.headers.get('user-agent') || '').slice(0, 200),
-    ip: clientIp,
-    geo: {
-      country: (request.cf && request.cf.country) || '',
-      region: (request.cf && request.cf.region) || '',
-      city: (request.cf && request.cf.city) || '',
-    },
-    time: new Date().toISOString(),
-  };
-  try {
-    await env.FEEDBACK_KV.put(id, JSON.stringify(record));
-  } catch {
-    await cleanup();
-    return storageFail();
-  }
-  if (coolKey) {
-    try {
-      await env.FEEDBACK_KV.put(coolKey, String(Date.now()), { expirationTtl: COOLDOWN_SECS });
-    } catch {}
-  }
-  return json({ ok: true });
-}
-
-
-async function handleFeedbackList(request, env) {
-  const url = new URL(request.url);
-  if (!(await isAdmin(request, env))) return json({ ok: false, error: '无权访问' }, 403);
-  if (!env.FEEDBACK_KV) return json({ ok: false, error: '未绑定 KV' }, 500);
-  const items = [];
-  for (const prefix of ['fb_', 'feedback_']) {
-    const listed = await env.FEEDBACK_KV.list({ prefix });
-    for (const k of listed.keys) {
-      try {
-        const v = await env.FEEDBACK_KV.get(k.name);
-        if (!v) continue;
-        const it = JSON.parse(v);
-        // 快手站旧版记录：key 是 feedback_<id>，时间字段叫 ts，没有 page
-        if (prefix === 'feedback_') {
-          if (!it.time && it.ts) it.time = new Date(Number(it.ts)).toISOString();
-          if (!it.page || !/^https?:/.test(String(it.page))) it.page = 'https://kuaishoujiexi.pages.dev/';
-          it.id = String(it.id || k.name.slice('feedback_'.length));
-        }
-        items.push(it);
-      } catch {}
-    }
-  }
-  items.sort((a, b) => String(b.time || '').localeCompare(String(a.time || '')));
-  return json({ ok: true, count: items.length, items });
-}
-
-async function handleFeedbackDelete(request, env) {
-  const url = new URL(request.url);
-  if (!(await isAdmin(request, env))) return json({ ok: false, error: '无权访问' }, 403);
-  if (!env.FEEDBACK_KV) return json({ ok: false, error: '未绑定 KV' }, 500);
-  const id = url.searchParams.get('id') || '';
-  if (!/^fb_[a-z0-9_]+$/i.test(id)) return json({ ok: false, error: '参数错误' }, 400);
-  // 先读记录，把附件从 R2 一并删掉
-  try {
-    const v = (await env.FEEDBACK_KV.get(id)) || (await env.FEEDBACK_KV.get('feedback_' + id));
-    if (v) {
-      const rec = JSON.parse(v);
-      if (env.FEEDBACK_BUCKET && Array.isArray(rec.attachments)) {
-        for (const a of rec.attachments) {
-          try {
-            await env.FEEDBACK_BUCKET.delete(a.key);
-          } catch {
-            /* ignore */
-          }
-        }
-      }
-    }
-  } catch {
-    /* ignore */
-  }
-  await env.FEEDBACK_KV.delete(id);
-  await env.FEEDBACK_KV.delete('feedback_' + id); // 快手旧版记录
-  return json({ ok: true });
-}
-
-// 管理后台查看附件（key 鉴权）：/api/fb-file/<key>?key=管理密码
-async function handleFeedbackFile(request, env) {
-  const url = new URL(request.url);
-  if (!(await isAdmin(request, env))) return new Response('无权访问', { status: 403 });
-  if (!env.FEEDBACK_BUCKET) return new Response('未绑定存储', { status: 500 });
-  const m = url.pathname.match(/^\/api\/fb-file\/(.+)$/);
-  const key = m ? decodeURIComponent(m[1]) : '';
-  if (!key.startsWith('fb/') || key.includes('..')) return new Response('参数错误', { status: 400 });
-  const obj = await env.FEEDBACK_BUCKET.get(key);
-  if (!obj) return new Response('文件不存在', { status: 404 });
-  const headers = new Headers();
-  obj.writeHttpMetadata(headers);
-  // 附件是用户上传的：禁止嗅探、沙箱化；旧数据里不在白名单的类型（如 SVG）一律按附件下载，不在本站域名下渲染
-  if (!SAFE_ATTACH_TYPE.test(headers.get('content-type') || '')) {
-    headers.set('Content-Type', 'application/octet-stream');
-    headers.set('Content-Disposition', 'attachment');
-  }
-  headers.set('X-Content-Type-Options', 'nosniff');
-  headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
-  headers.set('Referrer-Policy', 'no-referrer');
-  headers.set('Cache-Control', 'private, max-age=3600');
-  return new Response(obj.body, { headers });
-}
-
-const ADMIN_HTML = `<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>反馈管理</title>
-<style>
-*{box-sizing:border-box}body{margin:0;font-family:-apple-system,"PingFang SC",sans-serif;background:#f7f7f8;color:#222}
-.wrap{max-width:640px;margin:0 auto;padding:16px 14px 60px}
-h1{font-size:20px;margin:8px 0 4px}h1 span{font-size:13px;color:#888;font-weight:400}
-.fb{background:#fff;border-radius:12px;padding:12px 14px;margin-top:12px;box-shadow:0 2px 8px rgba(0,0,0,.05)}
-.fb .meta{font-size:12px;color:#999;margin-bottom:6px}
-.fb .site{font-size:11px;color:#ff2442;font-weight:600}
-.fb .msg{font-size:14px;line-height:1.7;white-space:pre-wrap;word-break:break-word}
-.fb button{margin-top:8px;background:#f0f0f2;border:none;border-radius:8px;padding:8px 16px;font-size:13px;color:#c00}
-.empty{text-align:center;color:#aaa;margin-top:40px;font-size:14px}
-</style></head>
-<body><div class="wrap">
-<h1>用户反馈 <span id="count"></span></h1>
-<div style="margin:6px 0 4px"><a href="/dashboard" id="dashLink" style="font-size:13px;color:#FE2C55">📊 数据总览</a></div>
- <a href="#" id="logoutLink" style="font-size:13px;color:#999;margin-left:10px">退出登录</a>
-<script>document.getElementById('logoutLink').onclick = function(e){ e.preventDefault(); fetch('/api/admin/logout', { method: 'POST' }).then(function(){ location.reload(); }); };</script>
-<div id="list">加载中…</div>
-</div><script>
-const esc = (s) => String(s || '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const COUNTRY_ZH = {CN:'中国',US:'美国',JP:'日本',KR:'韩国',HK:'香港',TW:'台湾',MO:'澳门',SG:'新加坡',GB:'英国',DE:'德国',FR:'法国',IT:'意大利',ES:'西班牙',CA:'加拿大',AU:'澳大利亚',NZ:'新西兰',RU:'俄罗斯',IN:'印度',BR:'巴西',MX:'墨西哥',AR:'阿根廷',KR:'韩国',TH:'泰国',MY:'马来西亚',ID:'印度尼西亚',PH:'菲律宾',VN:'越南',TR:'土耳其',AE:'阿联酋',SA:'沙特',EG:'埃及',ZA:'南非',NL:'荷兰',SE:'瑞典',NO:'挪威',FI:'芬兰',DK:'丹麦',PL:'波兰',UA:'乌克兰',CH:'瑞士',AT:'奥地利',BE:'比利时',IE:'爱尔兰',PT:'葡萄牙',GR:'希腊',CZ:'捷克',HU:'匈牙利',RO:'罗马尼亚',IL:'以色列',KZ:'哈萨克斯坦'};
-function geoName(it){
-  const g = it.geo || {};
-  if(!g.country && !g.region && !g.city) return '';
-  const c = COUNTRY_ZH[g.country] || g.country || '';
-  return [c, g.region, g.city].filter(Boolean).join('·');
-}
-const siteName = (p) => {
-  try {
-    const h = new URL(p).hostname.toLowerCase();
-    if (h.includes('tiktok')) return 'TikTok站';
-    if (h.includes('xiaohongshu')) return '小红书站';
-    if (h.includes('douyin')) return '抖音站';
-    if (h.includes('youtube')) return 'YouTube站';
-    if (h.includes('bilibili')) return 'B站站';
-    if (h.includes('kuaishou')) return '快手站';
-    if (h.includes('weibo')) return '微博站';
-    if (h.includes('deepseek')) return 'DeepSeek站';
-    return h;
-  } catch { return ''; }
-};
-async function load() {
-  const box = document.getElementById('list');
-  try {
-    const r = await fetch('/api/feedback/list');
-    const j = await r.json();
-    if (!j.ok) { box.innerHTML = '<div class="empty">加载失败：' + esc(j.error) + '</div>'; return; }
-    document.getElementById('count').textContent = '共 ' + j.count + ' 条';
-    if (!j.items.length) { box.innerHTML = '<div class="empty">暂无反馈</div>'; return; }
-    box.innerHTML = '';
-    for (const it of j.items) {
-      const d = document.createElement('div');
-      d.className = 'fb';
-      const t = new Date(it.time).toLocaleString('zh-CN', { hour12: false });
-      d.innerHTML = '<div class="meta"><span class="site">[' + esc(siteName(it.page)) + ']</span> ' + esc(t) + (it.contact ? ' · ' + esc(it.contact) : '') + (it.ip ? ' · IP: ' + esc(it.ip) : '') + (geoName(it) ? ' (' + esc(geoName(it)) + ')' : '') + '</div>' +
-        (it.kind ? '<div class="kind" style="font-size:12px;color:#ff8a00;margin-bottom:4px">【' + esc(it.kind) + '】</div>' : '') +
-        '<div class="msg">' + esc(it.message) + '</div>' +
-        (it.link ? '<div class="link" style="font-size:12px;color:#888;margin-top:6px;white-space:pre-wrap;word-break:break-all">当前输入：' + esc(it.link) + '</div>' : '');
-      const copyBtn = document.createElement('button');
-      copyBtn.textContent = '📋 复制文本';
-      copyBtn.style.cssText = 'margin-top:8px;background:#f0f0f2;border:none;border-radius:8px;padding:8px 16px;font-size:13px;color:#333;cursor:pointer';
-      copyBtn.onclick = function(){
-        const txt = it.message || '';
-        const done = function(){ copyBtn.textContent = '✅ 已复制'; setTimeout(function(){ copyBtn.textContent = '📋 复制文本'; }, 1500); };
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(txt).then(done).catch(function(){ alert('复制失败'); });
-        } else { alert('当前浏览器不支持一键复制'); }
-      };
-      d.appendChild(copyBtn);
-      if (it.attachments && it.attachments.length) {
-        const att = document.createElement('div');
-        for (const a of it.attachments) {
-          const src = '/api/fb-file/' + encodeURIComponent(a.key);
-          const fname = esc(String(a.name || 'attachment'));
-          if (String(a.type || '').startsWith('image/')) {
-            att.innerHTML += '<img src="' + src + '" style="max-width:100%;border-radius:8px;margin-top:8px;display:block" loading="lazy">';
-          } else {
-            att.innerHTML += '<video src="' + src + '" controls playsinline style="max-width:100%;border-radius:8px;margin-top:8px;display:block"></video>';
-          }
-          att.innerHTML += '<a href="' + src + '" download="' + fname + '" style="display:inline-block;margin-top:6px;background:#f0f0f2;border-radius:8px;padding:8px 16px;font-size:13px;color:#333;text-decoration:none">⬇ 下载</a>';
-        }
-        d.appendChild(att);
-      }
-      const btn = document.createElement('button');
-      btn.textContent = '删除';
-      btn.onclick = async () => {
-        if (!confirm('删除这条反馈？')) return;
-        let r = null, j = null;
-        try { r = await fetch('/api/feedback?id=' + encodeURIComponent(it.id), { method: 'DELETE' }); j = await r.json().catch(() => null); } catch (e) {}
-        if (r && (r.status === 401 || r.status === 403)) { alert('登录已过期，请重新登录'); location.href = '/admin'; return; }
-        if (!r || !r.ok || !j || !j.ok) { alert('删除失败：' + ((j && j.error) || (r ? 'HTTP ' + r.status : '网络错误'))); return; }
-        load();
-      };
-      d.appendChild(btn);
-      box.appendChild(d);
-    }
-  } catch (e) { box.innerHTML = '<div class="empty">网络错误</div>'; }
-}
-load();
-<\/script></body></html>`;
+// 旧反馈系统已下线，改为共用 D1 + R2 在线对话与桌宠素材接口（见下方 live-chat 模块）
 
 const DASHBOARD_HTML = `<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8">
@@ -1605,8 +1265,6 @@ const PL_KEEP_PARAMS = new Set(['v', 'p', 'id', 'vid', 'bvid', 'aid', 'aweme_id'
 const PL_URL_RE = /https?:\/\/[^\s"'<>\u3000-\u303f\u4e00-\u9fff\uff00-\uffef]+/gi;
 const PL_PASSED = new WeakSet();
 const PL_META = new WeakMap();
-// 仅后台失败日志：固定阶段名与状态码，不持久化原始上游消息、链接或凭证。
-const PL_FAILURE_TRACE = new WeakMap();
 const PL_MEDIA = new Set(['video', 'image', 'images', 'mix', 'audio', 'live']);
 const PL_NOCOL_RETRY_MS = 600000;
 const PL_COLS = 'ts, site, url, ok, status, reason, ip, country, region, city, device_id, fp, ua';
@@ -1864,7 +1522,7 @@ function createParseLog(site, opts) {
           // 微博 code=200 但 msg='empty'（没有图片 / 视频）也算失败（v3 起并入原件，以前只在微博站的副本里）
           const empty = !!(body && body.code === 200 && body.msg === 'empty');
           const failed = empty || status >= 300 || !!(body && (body.ok === false || (typeof body.code === 'number' && body.code !== 0 && body.code !== 200)));
-          const msg = empty ? '没有解析到图片或视频' : failed ? plScrub(PL_FAILURE_TRACE.get(request) || (body && (body.error || body.msg || body.message)) || ('HTTP ' + status)) : '';
+          const msg = empty ? '没有解析到图片或视频' : failed ? plScrub((body && (body.error || body.msg || body.message)) || ('HTTP ' + status)) : '';
           const meta = failed ? null : PL_META.get(request) || null;
           await write(env, ctx, { ...row, ok: !failed, status, reason: msg, meta });
         })().catch(() => {});
@@ -1879,21 +1537,388 @@ function createParseLog(site, opts) {
 // 只记有效链接：和 handleParse 开头的本地校验同一套判断（空 / 不是本站链接 → 站点自己 400，不记）
 const pl = createParseLog('xiaohongshu', { valid: (t) => { if (!String(t).trim()) return false; try { extractFirstUrl(t); return true; } catch { return false; } } });
 
+// ==== live-chat v1 BEGIN ====
+function createLiveChat(site, opts = {}) {
+  const SAFE_IMG_TYPE = /^image\/(png|jpe?g|pjpeg|gif|webp|heic|heif|avif|bmp)$/i;
+  const TYPE_TO_EXT = {
+    'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/pjpeg': 'jpg',
+    'image/gif': 'gif', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif',
+    'image/avif': 'avif', 'image/bmp': 'bmp',
+  };
+  const PET_FILES = new Set(['idle.webp', 'interact.webp', 'happy.webp']);
+  const SID_RE = /^ch_[a-z0-9_]{6,64}$/;
+  const TOKEN_RE = /^[a-f0-9]{32,96}$/;
+  const IMG_MAX = 10 * 1024 * 1024;
+  const BODY_MAX = 2000;
+  const ONLINE_WINDOW_MS = 35000;
+  const DAILY_MSG_LIMIT = 120;
+  const MSG_COOLDOWN_MS = 1200;
+  const now = opts.now || (() => Date.now());
+
+  const lcJson = (data, status = 200) =>
+    new Response(JSON.stringify(data), {
+      status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' },
+    });
+
+  const lcStr = (v, n) => String(v == null ? '' : v).slice(0, n);
+  const lcCleanPreview = (v) =>
+    Array.from(String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim())
+      .slice(0, 120)
+      .join('');
+
+  function lcSafePage(p) {
+    p = lcStr(p, 300).trim();
+    try {
+      const u = new URL(p);
+      return u.protocol === 'https:' || u.protocol === 'http:' ? p : '';
+    } catch {
+      return '';
+    }
+  }
+
+  function lcIpKey(ip) {
+    ip = String(ip || '').trim().toLowerCase();
+    if (!ip.includes(':')) return ip;
+    let s = ip.split('%')[0];
+    const v4 = s.match(/(\d{1,3}(?:\.\d{1,3}){3})$/);
+    if (v4 && /^::(ffff:)?[\d.]+$/.test(s)) return v4[1];
+    if (v4) s = s.slice(0, -v4[1].length) + '0:0';
+    const halves = s.split('::');
+    const head = halves[0] ? halves[0].split(':') : [];
+    let parts = head;
+    if (halves.length > 1) {
+      const tail = halves[1] ? halves[1].split(':') : [];
+      parts = head.concat(Array(Math.max(0, 8 - head.length - tail.length)).fill('0'), tail);
+    }
+    parts = parts.slice(0, 4).map((x) => (parseInt(x || '0', 16) || 0).toString(16));
+    while (parts.length < 4) parts.push('0');
+    return parts.join(':') + '::/64';
+  }
+
+  function lcSafeEqual(a, b) {
+    a = String(a || '');
+    b = String(b || '');
+    if (a.length !== b.length) return false;
+    let x = 0;
+    for (let i = 0; i < a.length; i++) x |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return x === 0;
+  }
+
+  function lcRandHex(bytes) {
+    const buf = new Uint8Array(bytes);
+    crypto.getRandomValues(buf);
+    let out = '';
+    for (const b of buf) out += b.toString(16).padStart(2, '0');
+    return out;
+  }
+
+  async function lcSha256(str) {
+    const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(String(str)));
+    let out = '';
+    for (const b of new Uint8Array(d)) out += b.toString(16).padStart(2, '0');
+    return out;
+  }
+
+  function lcSameOrigin(request) {
+    const sfs = request.headers.get('Sec-Fetch-Site');
+    if (sfs && sfs !== 'same-origin') return false;
+    const o = request.headers.get('Origin');
+    if (o && o !== new URL(request.url).origin) return false;
+    return true;
+  }
+
+  async function isAdminOnline(db) {
+    try {
+      const r = await db.prepare("SELECT last_seen FROM chat_presence WHERE k = 'admin'").first();
+      const ts = Number(r && r.last_seen) || 0;
+      return ts > 0 && now() - ts < ONLINE_WINDOW_MS;
+    } catch {
+      return false;
+    }
+  }
+
+  async function authSession(db, sid, token) {
+    if (!SID_RE.test(sid) || !TOKEN_RE.test(token)) return { ok: false, exists: false, row: null };
+    const row = await db.prepare('SELECT id, token_hash, status, unread_user FROM chat_sessions WHERE id = ?').bind(sid).first();
+    if (!row) return { ok: true, exists: false, row: null };
+    const hash = await lcSha256(token);
+    if (!lcSafeEqual(hash, row.token_hash)) return { ok: false, exists: true, row: null };
+    return { ok: true, exists: true, row };
+  }
+
+  async function isBlocked(db, rawIp, deviceId, fp) {
+    const conds = [], args = [];
+    const ip = String(rawIp || '').trim().toLowerCase();
+    const ip64 = lcIpKey(ip);
+    if (ip) { conds.push("(type = 'ip' AND value = ?)"); args.push(ip); }
+    if (ip64 && ip64 !== ip) { conds.push("(type = 'ip' AND value = ?)"); args.push(ip64); }
+    const dev = String(deviceId || '').trim().toLowerCase();
+    if (dev) { conds.push("(type = 'device' AND value = ?)"); args.push(dev); }
+    const f = String(fp || '').trim().toLowerCase();
+    if (/^[0-9a-f]{32}$/.test(f)) { conds.push("(type = 'fp' AND value = ?)"); args.push(f); }
+    if (!conds.length) return false;
+    try {
+      const r = await db.prepare('SELECT 1 AS hit FROM blocklist WHERE ' + conds.join(' OR ') + ' LIMIT 1').bind(...args).first();
+      return !!(r && r.hit);
+    } catch {
+      return false;
+    }
+  }
+
+  async function takeMsgQuota(db, rawIp) {
+    const ip = lcIpKey(rawIp);
+    if (!ip) return { ok: true };
+    const t = now();
+    const day = new Date(t + 8 * 3600 * 1000).toISOString().slice(0, 10);
+    const k = 'chat:' + ip + ':' + day;
+    const cutoff = t - MSG_COOLDOWN_MS;
+    try {
+      const got = await db.prepare(
+        'INSERT INTO rate_counter (k, n, last, exp) VALUES (?, 1, ?, ?) ' +
+        'ON CONFLICT(k) DO UPDATE SET n = n + 1, last = excluded.last ' +
+        'WHERE rate_counter.n < ? AND rate_counter.last <= ? RETURNING n'
+      ).bind(k, t, t + 2 * 86400000, DAILY_MSG_LIMIT, cutoff).first();
+      if (got) return { ok: true };
+      const cur = await db.prepare('SELECT n, last FROM rate_counter WHERE k = ?').bind(k).first();
+      if (cur && Number(cur.n) >= DAILY_MSG_LIMIT) return { ok: false, status: 429, error: '今日发送消息过多，请明天再试' };
+      return { ok: false, status: 429, error: '发送太快了，请稍等一下' };
+    } catch {
+      return { ok: true };
+    }
+  }
+
+  async function handlePetAsset(file, env) {
+    if (!PET_FILES.has(file)) return new Response('Not Found', { status: 404 });
+    if (!env || !env.FEEDBACK_BUCKET) return new Response('未绑定存储', { status: 500 });
+    const obj = await env.FEEDBACK_BUCKET.get('pet/' + file);
+    if (!obj) return new Response('素材未上传', { status: 404 });
+    const h = new Headers({
+      'Content-Type': 'image/webp',
+      'Cache-Control': 'public, max-age=604800',
+      'X-Content-Type-Options': 'nosniff',
+      'Cross-Origin-Resource-Policy': 'same-origin',
+    });
+    if (obj.size) h.set('Content-Length', String(obj.size));
+    return new Response(obj.body, { status: 200, headers: h });
+  }
+
+  async function handleStatus(request, env) {
+    const db = env && env.PARSE_DB;
+    if (!db || typeof db.prepare !== 'function') return lcJson({ ok: false, error: '对话服务暂不可用' }, 503);
+    const sp = new URL(request.url).searchParams;
+    const sid = sp.get('sessionId') || '';
+    const token = request.headers.get('X-Chat-Token') || sp.get('token') || '';
+    const adminOnline = await isAdminOnline(db);
+    let unreadUser = 0, sessionStatus = '', exists = false;
+    if (sid && token) {
+      const auth = await authSession(db, sid, token);
+      if (auth.ok && auth.exists && auth.row) {
+        exists = true;
+        unreadUser = Number(auth.row.unread_user) || 0;
+        sessionStatus = auth.row.status || 'open';
+      }
+    }
+    return lcJson({ ok: true, adminOnline, unreadUser, sessionStatus, exists });
+  }
+
+  async function handleMessages(request, env) {
+    const db = env && env.PARSE_DB;
+    if (!db || typeof db.prepare !== 'function') return lcJson({ ok: false, error: '对话服务暂不可用' }, 503);
+    const sp = new URL(request.url).searchParams;
+    const sid = sp.get('sessionId') || '';
+    const token = request.headers.get('X-Chat-Token') || '';
+    const afterId = Math.max(0, parseInt(sp.get('afterId') || '0', 10) || 0);
+    const adminOnline = await isAdminOnline(db);
+    const auth = await authSession(db, sid, token);
+    if (!auth.ok) return lcJson({ ok: false, error: '会话校验失败' }, 403);
+    if (!auth.exists) return lcJson({ ok: true, exists: false, adminOnline, status: '', messages: [] });
+    const rows = await db.prepare(
+      'SELECT id, sender, body, att_key, att_type, att_name, att_size, created_at FROM chat_messages WHERE session_id = ? AND id > ? ORDER BY id ASC LIMIT 100'
+    ).bind(sid, afterId).all();
+    const list = ((rows && rows.results) || []).map((m) => ({
+      id: Number(m.id),
+      sender: m.sender,
+      body: m.body || '',
+      attKey: m.att_key || '',
+      attType: m.att_type || '',
+      attName: m.att_name || '',
+      attSize: Number(m.att_size) || 0,
+      createdAt: Number(m.created_at) || 0,
+    }));
+    if (Number(auth.row.unread_user) > 0) {
+      try { await db.prepare('UPDATE chat_sessions SET unread_user = 0 WHERE id = ?').bind(sid).run(); } catch {}
+    }
+    return lcJson({ ok: true, exists: true, status: auth.row.status || 'open', adminOnline, messages: list });
+  }
+
+  async function handleSend(request, env) {
+    if (request.method !== 'POST') return lcJson({ ok: false, error: '方法不支持' }, 405);
+    if (!lcSameOrigin(request)) return lcJson({ ok: false, error: '禁止跨站请求' }, 403);
+    const db = env && env.PARSE_DB;
+    if (!db || typeof db.prepare !== 'function') return lcJson({ ok: false, error: '对话服务暂不可用' }, 503);
+
+    const ct = (request.headers.get('content-type') || '').toLowerCase();
+    let sid = '', token = request.headers.get('X-Chat-Token') || '', body = '', page = '', deviceId = '', file = null;
+    if (ct.includes('multipart/form-data')) {
+      let form;
+      try { form = await request.formData(); } catch { return lcJson({ ok: false, error: '请求格式错误' }, 400); }
+      sid = lcStr(form.get('sessionId'), 80).trim();
+      if (!token) token = lcStr(form.get('token'), 120).trim();
+      body = lcStr(form.get('body'), BODY_MAX + 1).trim();
+      page = lcSafePage(form.get('page'));
+      deviceId = lcStr(form.get('deviceId'), 64).trim();
+      const f = form.get('image');
+      if (f && typeof f !== 'string' && f.size > 0) file = f;
+    } else {
+      let jsonBody;
+      try { jsonBody = await request.json(); } catch { return lcJson({ ok: false, error: '请求格式错误' }, 400); }
+      if (!jsonBody || typeof jsonBody !== 'object') return lcJson({ ok: false, error: '请求格式错误' }, 400);
+      sid = lcStr(jsonBody.sessionId, 80).trim();
+      if (!token) token = lcStr(jsonBody.token, 120).trim();
+      body = lcStr(jsonBody.body, BODY_MAX + 1).trim();
+      page = lcSafePage(jsonBody.page);
+      deviceId = lcStr(jsonBody.deviceId, 64).trim();
+    }
+
+    if (!body && !file) return lcJson({ ok: false, error: '请先输入消息或选择图片' }, 400);
+    if (body.length > BODY_MAX) return lcJson({ ok: false, error: '消息太长，请精简到 2000 字以内' }, 400);
+    if (file) {
+      if (!SAFE_IMG_TYPE.test(file.type || '')) return lcJson({ ok: false, error: '目前只支持发送常见格式图片' }, 400);
+      if (file.size > IMG_MAX) return lcJson({ ok: false, error: '单张图片不能超过 10MB' }, 400);
+      if (!env.FEEDBACK_BUCKET) return lcJson({ ok: false, error: '图片功能暂未启用' }, 500);
+    }
+
+    const clientIp = request.headers.get('cf-connecting-ip') || '';
+    const fp = request.headers.get('X-Device-Fp') || '';
+    if (await isBlocked(db, clientIp, deviceId, fp)) return lcJson({ ok: false, error: '访问受限' }, 403);
+    const quota = await takeMsgQuota(db, clientIp);
+    if (!quota.ok) return lcJson({ ok: false, error: quota.error }, quota.status || 429);
+
+    const t = now();
+    let newToken = '';
+    let activeSid = '';
+    if (sid && token) {
+      const auth = await authSession(db, sid, token);
+      if (!auth.ok) return lcJson({ ok: false, error: '会话校验失败，请刷新页面重试' }, 403);
+      if (auth.exists) activeSid = sid;
+    }
+
+    let created = false;
+    if (!activeSid) {
+      activeSid = 'ch_' + t.toString(36) + '_' + lcRandHex(8);
+      newToken = lcRandHex(24);
+      const tokenHash = await lcSha256(newToken);
+      const cf = request.cf || {};
+      const country = lcStr(cf.country, 8).toUpperCase().replace(/[^A-Z]/g, '');
+      const region = lcStr(cf.region, 60);
+      const city = lcStr(cf.city, 60);
+      const ua = lcStr(request.headers.get('user-agent'), 200);
+      await db.prepare(
+        'INSERT INTO chat_sessions (id, token_hash, site, page, ip, country, region, city, device_id, ua, status, unread_admin, unread_user, last_msg, last_sender, last_msg_at, created_at, updated_at) ' +
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 0, 0, '', '', 0, ?, ?)"
+      ).bind(activeSid, tokenHash, site, page, lcStr(clientIp, 64), country, region, city, deviceId, ua, t, t).run();
+      created = true;
+    }
+
+    let attKey = '', attType = '', attName = '', attSize = 0;
+    if (file) {
+      attType = (file.type || 'image/png').toLowerCase();
+      const ext = TYPE_TO_EXT[attType] || 'png';
+      attKey = 'chat/' + activeSid + '/' + t + '_' + lcRandHex(4) + '.' + ext;
+      attName = lcStr(file.name || ('image.' + ext), 120);
+      attSize = Number(file.size) || 0;
+      try {
+        await env.FEEDBACK_BUCKET.put(attKey, file.stream(), { httpMetadata: { contentType: attType } });
+      } catch {
+        if (created) { try { await db.prepare('DELETE FROM chat_sessions WHERE id = ?').bind(activeSid).run(); } catch {} }
+        return lcJson({ ok: false, error: '图片上传失败，请稍后重试' }, 500);
+      }
+    }
+
+    let msgId = 0;
+    try {
+      const ins = await db.prepare(
+        "INSERT INTO chat_messages (session_id, sender, body, att_key, att_type, att_name, att_size, created_at) VALUES (?, 'user', ?, ?, ?, ?, ?, ?) RETURNING id"
+      ).bind(activeSid, body, attKey, attType, attName, attSize, t).first();
+      msgId = Number(ins && ins.id) || 0;
+      const preview = lcCleanPreview(body || (attKey ? '[图片]' : ''));
+      await db.prepare(
+        "UPDATE chat_sessions SET status = 'open', unread_admin = unread_admin + 1, last_msg = ?, last_sender = 'user', last_msg_at = ?, updated_at = ? WHERE id = ?"
+      ).bind(preview, t, t, activeSid).run();
+    } catch {
+      if (attKey) { try { await env.FEEDBACK_BUCKET.delete(attKey); } catch {} }
+      return lcJson({ ok: false, error: '消息保存失败，请稍后重试' }, 500);
+    }
+
+    const adminOnline = await isAdminOnline(db);
+    return lcJson({
+      ok: true,
+      sessionId: activeSid,
+      ...(newToken ? { token: newToken } : {}),
+      adminOnline,
+      message: { id: msgId, sender: 'user', body, attKey, attType, attName, attSize, createdAt: t },
+    });
+  }
+
+  async function handleFile(request, env) {
+    if (request.method !== 'GET') return new Response('方法不支持', { status: 405 });
+    const db = env && env.PARSE_DB;
+    if (!db || !env.FEEDBACK_BUCKET) return new Response('未绑定存储', { status: 500 });
+    const sp = new URL(request.url).searchParams;
+    const key = sp.get('key') || '';
+    const sid = sp.get('sid') || '';
+    const token = request.headers.get('X-Chat-Token') || sp.get('token') || '';
+    const m = key.match(/^chat\/(ch_[a-z0-9_]{6,64})\/[A-Za-z0-9._-]{1,120}$/);
+    if (!m || m[1] !== sid || key.includes('..')) return new Response('参数错误', { status: 400 });
+    const auth = await authSession(db, sid, token);
+    if (!auth.ok || !auth.exists) return new Response('无权访问', { status: 403 });
+    const obj = await env.FEEDBACK_BUCKET.get(key);
+    if (!obj) return new Response('文件不存在', { status: 404 });
+    const type = (obj.httpMetadata && obj.httpMetadata.contentType) || '';
+    const h = new Headers({
+      'X-Content-Type-Options': 'nosniff',
+      'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Referrer-Policy': 'no-referrer',
+      'Cache-Control': 'private, max-age=300',
+    });
+    if (SAFE_IMG_TYPE.test(type)) {
+      h.set('Content-Type', type);
+    } else {
+      h.set('Content-Type', 'application/octet-stream');
+      h.set('Content-Disposition', 'attachment; filename="image.bin"');
+    }
+    if (obj.size) h.set('Content-Length', String(obj.size));
+    return new Response(obj.body, { status: 200, headers: h });
+  }
+
+  async function handle(request, env) {
+    const url = new URL(request.url);
+    const p = url.pathname;
+    if (p.startsWith('/api/pet/')) return handlePetAsset(p.slice('/api/pet/'.length), env);
+    if (p === '/api/chat/status' && request.method === 'GET') return handleStatus(request, env);
+    if (p === '/api/chat/messages' && request.method === 'GET') return handleMessages(request, env);
+    if (p === '/api/chat/send') return handleSend(request, env);
+    if (p === '/api/chat/file') return handleFile(request, env);
+    return null;
+  }
+
+  return { handle };
+}
+// ==== live-chat v1 END ====
+const liveChat = createLiveChat('xiaohongshu');
+
 const app = {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const chatResp = await liveChat.handle(request, env, ctx);
+    if (chatResp) return chatResp;
     if (url.pathname === '/api/parse') return pl.wrap(request, env, ctx, () => handleParse(request, env));
     if (url.pathname === '/api/media') return pl.guard(request, env, ctx, () => handleMedia(request));
     if (url.pathname === '/api/diag') return handleDiag(request, env);
     // Turnstile 公开 site key 下发（没配就返回空，前端据此跳过）
     if (url.pathname === '/api/turnstile-key')
       return json({ ok: true, siteKey: (env.TURNSTILE_SITE_KEY || '').trim(), required: !!(env.TURNSTILE_SECRET_KEY || '').trim() });
-    if (url.pathname === '/api/feedback') {
-      if (request.method === 'POST') return handleFeedbackSubmit(request, env);
-      if (request.method === 'DELETE') return handleFeedbackDelete(request, env);
-      return json({ ok: false, error: '方法不支持' }, 405);
-    }
-    if (url.pathname === '/api/feedback/list') return handleFeedbackList(request, env);
     // 本站解析次数
     if (url.pathname === '/api/stats') {
       if (!env.FEEDBACK_KV) return json({ ok: true, bound: false, parseCount: null, error: '未绑定 KV' });
@@ -1903,7 +1928,6 @@ const app = {
       } catch {}
       return json({ ok: true, bound: true, parseCount: n });
     }
-    if (url.pathname.startsWith('/api/fb-file/')) return handleFeedbackFile(request, env);
     if (url.pathname === '/api/stats-all') return handleStatsAll(request, env);
     if (url.pathname === '/api/parse-quota') return handleParseQuota(request, env);
     if (url.pathname === '/api/geo-stats') return handleGeoStats(request, env);
@@ -1911,7 +1935,6 @@ const app = {
     if (url.pathname === '/dashboard') return serveAdminPage(request, env, DASHBOARD_HTML);
     if (url.pathname === '/api/admin/login') return handleAdminLogin(request, env);
     if (url.pathname === '/api/admin/logout') return handleAdminLogout(request);
-    if (url.pathname === '/admin') return serveAdminPage(request, env, ADMIN_HTML);
     return env.ASSETS.fetch(request);
   },
 };
