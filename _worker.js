@@ -1539,16 +1539,18 @@ const pl = createParseLog('xiaohongshu', { valid: (t) => { if (!String(t).trim()
 
 // ==== live-chat v1 BEGIN ====
 function createLiveChat(site, opts = {}) {
-  const SAFE_IMG_TYPE = /^image\/(png|jpe?g|pjpeg|gif|webp|heic|heif|avif|bmp)$/i;
+  const SAFE_ATTACH_TYPE = /^(image\/(png|jpe?g|pjpeg|gif|webp|heic|heif|avif|bmp)|video\/[a-z0-9.+-]+)$/i;
   const TYPE_TO_EXT = {
     'image/png': 'png', 'image/jpeg': 'jpg', 'image/jpg': 'jpg', 'image/pjpeg': 'jpg',
     'image/gif': 'gif', 'image/webp': 'webp', 'image/heic': 'heic', 'image/heif': 'heif',
     'image/avif': 'avif', 'image/bmp': 'bmp',
+    'video/mp4': 'mp4', 'video/quicktime': 'mov', 'video/webm': 'webm', 'video/ogg': 'ogv',
+    'video/x-matroska': 'mkv', 'video/x-m4v': 'm4v', 'video/3gpp': '3gp',
   };
   const PET_FILES = new Set(['idle.webp', 'interact.webp', 'happy.webp']);
   const SID_RE = /^ch_[a-z0-9_]{6,64}$/;
   const TOKEN_RE = /^[a-f0-9]{32,96}$/;
-  const IMG_MAX = 10 * 1024 * 1024;
+  const FILE_MAX = 20 * 1024 * 1024;
   const BODY_MAX = 2000;
   const ONLINE_WINDOW_MS = 35000;
   const DAILY_MSG_LIMIT = 120;
@@ -1781,12 +1783,12 @@ function createLiveChat(site, opts = {}) {
       deviceId = lcStr(jsonBody.deviceId, 64).trim();
     }
 
-    if (!body && !file) return lcJson({ ok: false, error: '请先输入消息或选择图片' }, 400);
+    if (!body && !file) return lcJson({ ok: false, error: '请先输入消息或选择图片/视频' }, 400);
     if (body.length > BODY_MAX) return lcJson({ ok: false, error: '消息太长，请精简到 2000 字以内' }, 400);
     if (file) {
-      if (!SAFE_IMG_TYPE.test(file.type || '')) return lcJson({ ok: false, error: '目前只支持发送常见格式图片' }, 400);
-      if (file.size > IMG_MAX) return lcJson({ ok: false, error: '单张图片不能超过 10MB' }, 400);
-      if (!env.FEEDBACK_BUCKET) return lcJson({ ok: false, error: '图片功能暂未启用' }, 500);
+      if (!SAFE_ATTACH_TYPE.test(file.type || '')) return lcJson({ ok: false, error: '目前只支持发送常见格式的图片和视频' }, 400);
+      if (file.size > FILE_MAX) return lcJson({ ok: false, error: '单个文件不能超过 20MB' }, 400);
+      if (!env.FEEDBACK_BUCKET) return lcJson({ ok: false, error: '附件功能暂未启用' }, 500);
     }
 
     const clientIp = request.headers.get('cf-connecting-ip') || '';
@@ -1823,16 +1825,16 @@ function createLiveChat(site, opts = {}) {
 
     let attKey = '', attType = '', attName = '', attSize = 0;
     if (file) {
-      attType = (file.type || 'image/png').toLowerCase();
-      const ext = TYPE_TO_EXT[attType] || 'png';
+      attType = (file.type || 'application/octet-stream').toLowerCase();
+      const ext = TYPE_TO_EXT[attType] || (attType.startsWith('video/') ? 'mp4' : 'png');
       attKey = 'chat/' + activeSid + '/' + t + '_' + lcRandHex(4) + '.' + ext;
-      attName = lcStr(file.name || ('image.' + ext), 120);
+      attName = lcStr(file.name || ('file.' + ext), 120);
       attSize = Number(file.size) || 0;
       try {
         await env.FEEDBACK_BUCKET.put(attKey, file.stream(), { httpMetadata: { contentType: attType } });
       } catch {
         if (created) { try { await db.prepare('DELETE FROM chat_sessions WHERE id = ?').bind(activeSid).run(); } catch {} }
-        return lcJson({ ok: false, error: '图片上传失败，请稍后重试' }, 500);
+        return lcJson({ ok: false, error: '附件上传失败，请稍后重试' }, 500);
       }
     }
 
@@ -1842,7 +1844,7 @@ function createLiveChat(site, opts = {}) {
         "INSERT INTO chat_messages (session_id, sender, body, att_key, att_type, att_name, att_size, created_at) VALUES (?, 'user', ?, ?, ?, ?, ?, ?) RETURNING id"
       ).bind(activeSid, body, attKey, attType, attName, attSize, t).first();
       msgId = Number(ins && ins.id) || 0;
-      const preview = lcCleanPreview(body || (attKey ? '[图片]' : ''));
+      const preview = lcCleanPreview(body || (attKey ? (attType.startsWith('video/') ? '[视频]' : '[图片]') : ''));
       await db.prepare(
         "UPDATE chat_sessions SET status = 'open', unread_admin = unread_admin + 1, last_msg = ?, last_sender = 'user', last_msg_at = ?, updated_at = ? WHERE id = ?"
       ).bind(preview, t, t, activeSid).run();
@@ -1873,23 +1875,43 @@ function createLiveChat(site, opts = {}) {
     if (!m || m[1] !== sid || key.includes('..')) return new Response('参数错误', { status: 400 });
     const auth = await authSession(db, sid, token);
     if (!auth.ok || !auth.exists) return new Response('无权访问', { status: 403 });
-    const obj = await env.FEEDBACK_BUCKET.get(key);
+    let range = null;
+    const rm = (request.headers.get('Range') || '').match(/^bytes=(\d*)-(\d*)$/);
+    if (rm && (rm[1] || rm[2])) {
+      if (rm[1]) { range = { offset: Number(rm[1]) }; if (rm[2]) range.length = Number(rm[2]) - Number(rm[1]) + 1; }
+      else range = { suffix: Number(rm[2]) };
+      if (range.length !== undefined && !(range.length > 0)) range = null;
+    }
+    let obj;
+    try { obj = await env.FEEDBACK_BUCKET.get(key, range ? { range } : undefined); }
+    catch { range = null; obj = await env.FEEDBACK_BUCKET.get(key); }
     if (!obj) return new Response('文件不存在', { status: 404 });
     const type = (obj.httpMetadata && obj.httpMetadata.contentType) || '';
     const h = new Headers({
+      'Accept-Ranges': 'bytes',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
       'Referrer-Policy': 'no-referrer',
       'Cache-Control': 'private, max-age=300',
     });
-    if (SAFE_IMG_TYPE.test(type)) {
+    if (SAFE_ATTACH_TYPE.test(type)) {
       h.set('Content-Type', type);
     } else {
       h.set('Content-Type', 'application/octet-stream');
-      h.set('Content-Disposition', 'attachment; filename="image.bin"');
+      h.set('Content-Disposition', 'attachment; filename="file.bin"');
     }
-    if (obj.size) h.set('Content-Length', String(obj.size));
-    return new Response(obj.body, { status: 200, headers: h });
+    let status = 200;
+    if (range && obj.range && obj.size) {
+      const r = obj.range;
+      const start = r.suffix !== undefined ? Math.max(0, obj.size - r.suffix) : (r.offset || 0);
+      const len = r.suffix !== undefined ? obj.size - start : (r.length !== undefined ? r.length : obj.size - start);
+      const end = Math.min(obj.size - 1, start + len - 1);
+      if (start >= obj.size) return new Response('范围无效', { status: 416, headers: { 'Content-Range': 'bytes */' + obj.size } });
+      status = 206;
+      h.set('Content-Range', 'bytes ' + start + '-' + end + '/' + obj.size);
+      h.set('Content-Length', String(end - start + 1));
+    } else if (obj.size) h.set('Content-Length', String(obj.size));
+    return new Response(obj.body, { status, headers: h });
   }
 
   async function handle(request, env) {
