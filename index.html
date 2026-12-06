@@ -158,9 +158,8 @@ video.preview{ width:100%; border-radius:8px; background:#111; margin-top:16px; 
 #clPetBtn:active{ cursor:grabbing; transform:scale(.96); }
 #clPetBtn:focus-visible{ outline:2px solid var(--accent); outline-offset:4px; border-radius:14px; }
 #clPetImg{ display:block; width:108px; height:auto; max-height:108px; object-fit:contain; pointer-events:none; filter:drop-shadow(0 6px 14px rgba(31,27,22,.22)); }
-#clPetFallback{ display:inline-flex; align-items:center; gap:8px; height:46px; padding:0 16px 0 8px; border-radius:999px; border:1px solid var(--line-strong); background:rgba(251,247,235,.95); color:var(--text); box-shadow:0 8px 24px rgba(31,27,22,.12); font:600 14px/1 inherit; }
+#clPetFallback{ display:inline-flex; align-items:center; justify-content:center; height:42px; padding:0 16px; border-radius:999px; border:1px solid var(--line-strong); background:rgba(251,247,235,.95); color:var(--text); box-shadow:0 8px 24px rgba(31,27,22,.12); font:600 14px/1 inherit; }
 #clPetFallback[hidden]{ display:none; }
-#clPetFallback .cl-fb-dot{ width:30px; height:30px; border-radius:50%; display:grid; place-items:center; background:var(--brand); color:#fff; font-weight:700; font-size:13px; }
 #clPetBadge{ position:absolute; top:2px; right:4px; min-width:20px; height:20px; padding:0 6px; border-radius:999px; background:#e11d48; color:#fff; font:700 11px/20px var(--mono); text-align:center; box-shadow:0 2px 8px rgba(225,29,72,.45); border:2px solid var(--card); pointer-events:none; }
 #clPetBadge[hidden]{ display:none; }
 @media (max-width:560px){
@@ -171,8 +170,6 @@ video.preview{ width:100%; border-radius:8px; background:#111; margin-top:16px; 
 #chatWrap .chat-sheet{ display:flex; flex-direction:column; padding:0; max-height:86vh; height:min(620px, 86vh); overflow:hidden; animation:chatUp .28s var(--ease) both; }
 @keyframes chatUp{ from{ transform:translateY(100%); } to{ transform:translateY(0); } }
 .chat-head{ display:flex; align-items:center; gap:10px; padding:14px 16px 12px; border-bottom:1px solid var(--line); background:var(--card); flex:none; }
-.chat-avatar{ width:38px; height:38px; border-radius:50%; background:var(--raised); border:1px solid var(--line); overflow:hidden; display:grid; place-items:center; flex:none; font-size:13px; font-weight:700; color:var(--brand); }
-.chat-avatar img{ width:100%; height:100%; object-fit:cover; }
 .chat-head-info{ min-width:0; flex:1; }
 .chat-head-info h3{ margin:0; font-size:16px; line-height:22px; }
 .chat-head-sub{ margin-top:2px; }
@@ -475,9 +472,9 @@ body {
       <button type="button" class="cl-prompt-cta" id="clOpenChatBtn">我需要反馈</button>
     </div>
   </div>
-  <button type="button" id="clPetBtn" aria-label="点击可露希尔发起在线沟通" title="点击可露希尔在线沟通（可拖拽移动）">
+  <button type="button" id="clPetBtn" aria-label="点击可露希尔发起在线反馈" title="点击可露希尔在线反馈（可拖拽移动）">
     <img id="clPetImg" src="/api/pet/idle.webp" alt="可露希尔">
-    <span id="clPetFallback" hidden><span class="cl-fb-dot">可</span><span>在线沟通</span></span>
+    <span id="clPetFallback" hidden>在线反馈</span>
     <span id="clPetBadge" hidden>0</span>
   </button>
 </div>
@@ -486,9 +483,8 @@ body {
   <div class="backdrop" id="chatBackdrop"></div>
   <div class="sheet chat-sheet" role="dialog" aria-modal="true" aria-labelledby="chatTitle">
     <div class="chat-head">
-      <div class="chat-avatar" id="chatAvatar"><img src="/api/pet/idle.webp" alt="" onerror="this.remove();this.parentNode.textContent='可'"></div>
       <div class="chat-head-info">
-        <h3 id="chatTitle">在线沟通</h3>
+        <h3 id="chatTitle">在线反馈</h3>
         <div class="chat-head-sub"><span class="cl-online-tag" id="chatOnlineTag"><i aria-hidden="true"></i><span>正在连线…</span></span></div>
       </div>
       <button type="button" class="chat-x" id="chatCloseBtn" aria-label="关闭对话"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
