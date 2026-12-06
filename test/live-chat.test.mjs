@@ -6,6 +6,7 @@ import worker from '../_worker.js';
 
 const ORIGIN = 'https://xiaohongshuqushuiyin.pages.dev';
 const ctx = { waitUntil() {} };
+const VALID_PNG = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13]);
 
 function makeR2(init = {}) {
   const m = new Map(Object.entries(init));
@@ -36,12 +37,13 @@ function makeR2(init = {}) {
   };
 }
 
-test('小红书解析站：在线对话收发、拉黑拦截、桌宠素材读取与旧反馈接口下线', async () => {
+test('小红书解析站：在线对话收发、人机验证、防渗透拦截、桌宠素材读取与旧反馈接口下线', async () => {
   const db = sqliteD1();
   const r2 = makeR2({ 'pet/idle.webp': { data: new Uint8Array([0x52, 0x49, 0x46, 0x46]), type: 'image/webp' } });
   const env = {
     PARSE_DB: db,
     FEEDBACK_BUCKET: r2,
+    TURNSTILE_DISABLED: '1',
     ASSETS: { fetch: async () => new Response('not found', { status: 404 }) },
   };
 
@@ -54,23 +56,36 @@ test('小红书解析站：在线对话收发、拉黑拦截、桌宠素材读�
   assert.equal(pet.status, 200);
   assert.equal(pet.headers.get('content-type'), 'image/webp');
 
-  // 3. 访客发消息 + 带截图
+  // 3. 伪造 PNG 魔数被拦截
+  const badFd = new FormData();
+  badFd.append('body', 'bad');
+  badFd.append('image', new File([new TextEncoder().encode('<svg/>')], 'evil.png', { type: 'image/png' }));
+  const badRes = await worker.fetch(new Request(ORIGIN + '/api/chat/send', {
+    method: 'POST',
+    headers: { 'cf-connecting-ip': '198.51.100.8', origin: ORIGIN },
+    body: badFd,
+  }), env, ctx);
+  assert.equal(badRes.status, 400);
+
+  // 4. 访客发消息 + 带真实 PNG 截图
   const fd = new FormData();
   fd.append('body', '博士，这条笔记解析失败');
   fd.append('page', ORIGIN + '/');
-  fd.append('image', new File([new Uint8Array([1, 2, 3, 4])], 'err.png', { type: 'image/png' }));
+  fd.append('image', new File([VALID_PNG], 'err.png', { type: 'image/png' }));
   const sendRes = await worker.fetch(new Request(ORIGIN + '/api/chat/send', {
     method: 'POST',
     headers: { 'cf-connecting-ip': '198.51.100.8', origin: ORIGIN },
     body: fd,
   }), env, ctx);
   assert.equal(sendRes.status, 200);
+  const cookie = (sendRes.headers.get('set-cookie') || '').split(';')[0];
+  assert.match(cookie, /^cl_chat_auth=/);
   const sent = await sendRes.json();
   assert.equal(sent.ok, true);
   assert.match(sent.sessionId, /^ch_/);
   assert.match(sent.message.attKey, /^chat\//);
 
-  // 4. 访客凭 token 拉取消息和查看截图
+  // 5. 访客凭 token 拉取消息和凭 Cookie 查看截图（URL ?token= 不被接受）
   const msgRes = await worker.fetch(new Request(ORIGIN + '/api/chat/messages?sessionId=' + sent.sessionId, {
     headers: { 'X-Chat-Token': sent.token },
   }), env, ctx);
@@ -78,11 +93,16 @@ test('小红书解析站：在线对话收发、拉黑拦截、桌宠素材读�
   assert.equal(msgs.ok, true);
   assert.equal(msgs.messages.length, 1);
 
-  const imgRes = await worker.fetch(new Request(ORIGIN + '/api/chat/file?key=' + encodeURIComponent(sent.message.attKey) + '&sid=' + sent.sessionId + '&token=' + sent.token), env, ctx);
+  const imgUrlTok = await worker.fetch(new Request(ORIGIN + '/api/chat/file?key=' + encodeURIComponent(sent.message.attKey) + '&sid=' + sent.sessionId + '&token=' + sent.token), env, ctx);
+  assert.equal(imgUrlTok.status, 403);
+
+  const imgRes = await worker.fetch(new Request(ORIGIN + '/api/chat/file?key=' + encodeURIComponent(sent.message.attKey) + '&sid=' + sent.sessionId, {
+    headers: { Cookie: cookie },
+  }), env, ctx);
   assert.equal(imgRes.status, 200);
   assert.equal(imgRes.headers.get('content-type'), 'image/png');
 
-  // 5. 被拉黑的 IP 无法发言
+  // 6. 被拉黑的 IP 无法发言
   db.db.prepare("INSERT INTO blocklist (type, value, note, created_at) VALUES ('ip', '198.51.100.99', 'spam', 1)").run();
   const blk = await worker.fetch(new Request(ORIGIN + '/api/chat/send', {
     method: 'POST',
@@ -92,12 +112,13 @@ test('小红书解析站：在线对话收发、拉黑拦截、桌宠素材读�
   assert.equal(blk.status, 403);
 });
 
-test('前端页面已移除旧反馈表单并包含可露希尔桌宠与在线对话入口', () => {
+test('前端页面已移除旧反馈表单并接入共用可露希尔桌宠组件', () => {
   const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  const petJs = readFileSync(new URL('../pet-chat.js', import.meta.url), 'utf8');
   assert.ok(!html.includes('id="fbBtn"'), '旧反馈按钮应已删除');
   assert.ok(!html.includes('/api/feedback'), '旧反馈接口调用应已删除');
-  assert.ok(html.includes('id="clPetWrap"'), '应包含可露希尔桌宠容器');
-  assert.ok(html.includes('博士，遇到什么问题了吗？'), '应包含可露希尔提示语');
-  assert.ok(html.includes('我需要反馈'), '应包含我需要反馈按钮');
-  assert.ok(html.includes('/api/chat/send'), '应包含在线对话接口调用');
+  assert.ok(html.includes('src="/pet-chat.js"'), '应引入共用 pet-chat.js');
+  assert.ok(petJs.includes('博士，遇到什么问题了吗？'), '应包含可露希尔提示语');
+  assert.ok(petJs.includes('我需要反馈'), '应包含我需要反馈按钮');
+  assert.ok(petJs.includes('/api/turnstile-key'), '应包含发消息前人机验证');
 });
