@@ -132,7 +132,8 @@ video.preview{ width:100%; border-radius:8px; background:#111; margin-top:16px; 
 .sheet .prog .track{ height:4px; border-radius:2px; background:var(--raised); overflow:hidden; margin-bottom:8px; }
 .sheet .prog .bar{ height:100%; width:0%; background:var(--text); transition:width .15s linear; }
 /* 反馈弹层 */
-#fbWrap .fb-sheet{ padding:8px 20px calc(18px + env(safe-area-inset-bottom)); }
+#fbWrap .fb-sheet{ padding:8px 20px calc(18px + env(safe-area-inset-bottom)); animation:fbUp .32s var(--ease) both; will-change:transform; }
+@keyframes fbUp{ from{ transform:translateY(100%); } to{ transform:translateY(0); } }
 .fb-grab{ width:36px; height:4px; border-radius:99px; background:var(--line-strong); margin:4px auto 14px; }
 .fb-head{ display:flex; align-items:flex-start; gap:12px; }
 .fb-kicker{ font-size:13px; line-height:16px; color:var(--muted); }
@@ -169,8 +170,8 @@ video.preview{ width:100%; border-radius:8px; background:#111; margin-top:16px; 
 .fb-actions .btn-primary{ width:100%; }
 @media (min-width:720px){
   #fbWrap .fb-grab{ display:none; }
-  #fbWrap .fb-sheet{ left:50%; right:auto; bottom:24px; width:min(440px, calc(100vw - 48px)); margin:0; border-radius:16px; transform:translateX(-50%); box-shadow:0 16px 48px rgba(31,27,22,.16); animation:fbCard .24s var(--ease); }
-  @keyframes fbCard{ from{ transform:translateX(-50%) translateY(10px); opacity:0; } to{ transform:translateX(-50%); opacity:1; } }
+  #fbWrap .fb-sheet{ left:50%; right:auto; bottom:24px; width:min(440px, calc(100vw - 48px)); margin:0; border-radius:16px; transform:translateX(-50%); box-shadow:0 16px 48px rgba(31,27,22,.16); animation:fbCard .32s var(--ease) both; will-change:transform, opacity; }
+  @keyframes fbCard{ from{ transform:translateX(-50%) translateY(calc(100% + 24px)); opacity:0; } to{ transform:translateX(-50%) translateY(0); opacity:1; } }
 }
 
 /* 灯箱 */
