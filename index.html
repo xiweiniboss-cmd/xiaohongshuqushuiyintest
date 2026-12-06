@@ -185,13 +185,13 @@ video.preview{ width:100%; border-radius:8px; background:#111; margin-top:16px; 
 #toast{ position:fixed; left:50%; bottom:96px; transform:translateX(-50%); background:var(--text); color:#f4eedc; font-size:13px; line-height:20px; padding:8px 16px; border-radius:10px; z-index:99; display:none; max-width:88vw; text-align:center; }
 footer{ text-align:center; color:var(--muted); font-size:13px; margin-top:32px; line-height:20px; }
 
-#fbBtn{ position:fixed; right:16px; bottom:calc(20px + env(safe-area-inset-bottom)); z-index:40; display:inline-flex; align-items:center; gap:8px; width:auto; height:42px; padding:0 14px 0 6px; border-radius:999px; border:1px solid var(--line-strong); background:rgba(253,251,247,.92); color:var(--text); box-shadow:0 8px 24px rgba(31,27,22,.1); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); font:500 13px/1 inherit; letter-spacing:0; touch-action:none; user-select:none; -webkit-user-select:none; cursor:pointer; transition:background-color .16s var(--ease), transform .16s var(--ease), border-color .16s var(--ease); }
+#fbBtn{ position:fixed; right:16px; bottom:calc(20px + env(safe-area-inset-bottom)); z-index:40; display:inline-flex; align-items:center; gap:8px; width:auto; height:46px; padding:0 18px 0 8px; border-radius:999px; border:1px solid var(--line-strong); background:rgba(253,251,247,.92); color:var(--text); box-shadow:0 8px 24px rgba(31,27,22,.1); backdrop-filter:blur(14px); -webkit-backdrop-filter:blur(14px); font:600 15px/1 inherit; letter-spacing:0; white-space:nowrap; touch-action:none; user-select:none; -webkit-user-select:none; cursor:pointer; transition:background-color .16s var(--ease), transform .16s var(--ease), border-color .16s var(--ease); }
 #fbBtn:hover{ background:var(--card); border-color:rgba(216,30,59,.35); }
 #fbBtn:active{ transform:scale(.97); }
 #fbBtn:focus-visible{ outline:2px solid var(--accent); outline-offset:3px; }
 #fbBtn .fb-mark{ width:30px; height:30px; border-radius:50%; display:grid; place-items:center; flex:none; background:var(--brand); color:#fff; box-shadow:inset 0 1px 0 rgba(255,255,255,.35); pointer-events:none; }
-#fbBtn .fb-mark svg{ display:block; }
-#fbBtn .fb-label{ pointer-events:none; padding-right:2px; }
+#fbBtn .fb-mark svg{ display:block; width:16px; height:16px; }
+#fbBtn .fb-label{ pointer-events:none; padding-right:2px; white-space:nowrap; }
 
 /* 历史解析 */
 .jxh, .jxh *{ box-sizing:border-box; }
@@ -255,16 +255,12 @@ footer{ text-align:center; color:var(--muted); font-size:13px; margin-top:32px; 
   #parseBtn .press-ripple{ display:none; }
 }
 
-/* 界面复核修正（2026-11-24）：输入边界 ≥3:1；版权投诉改为文字链接；手机上「反馈」收成圆钮。 */
+/* 界面复核修正（2026-11-24）：输入边界 ≥3:1；版权投诉改为文字链接；手机端保留「反馈」文字胶囊。 */
 .fb-field textarea, .fb-field input { border-color: var(--control-line); }
 .input-shell:focus-within, .fb-field textarea:focus, .fb-field input:focus { border-color: var(--accent); }
 #rightsComplaint { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; border: 0; background: none; color: var(--text-2); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 #rightsComplaint:hover { color: var(--text); }
 #rightsComplaint:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-@media (max-width: 600px) {
-  #fbBtn { width: 44px; height: 44px; padding: 0; justify-content: center; gap: 0; }
-  #fbBtn .fb-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-}
 </style>
 <script id="jx-device">
 // 防滥用设备 ID：首次访问时在本机浏览器生成一个随机 UUID，解析时放在请求头 X-Device-Id
