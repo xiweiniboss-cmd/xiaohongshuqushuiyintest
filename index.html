@@ -135,7 +135,7 @@ video.preview{ width:100%; border-radius:8px; background:#111; margin-top:16px; 
 /* 可露希尔桌宠 + 气泡 + 在线对话抽屉 */
 #clPetWrap{ position:fixed; right:12px; bottom:calc(16px + env(safe-area-inset-bottom)); z-index:42; display:flex; flex-direction:column; align-items:flex-end; pointer-events:none; }
 #clPetWrap.is-left{ align-items:flex-start; }
-.cl-prompt{ pointer-events:auto; position:relative; width:min(260px, calc(100vw - 28px)); margin-bottom:8px; padding:12px 14px 12px; border-radius:16px; border:1px solid var(--line-strong); background:rgba(251,247,235,.97); color:var(--text); box-shadow:0 12px 32px rgba(31,27,22,.16); backdrop-filter:blur(12px); -webkit-backdrop-filter:blur(12px); animation:clPop .22s var(--ease) both; transform-origin:bottom right; }
+.cl-prompt{ pointer-events:auto; position:relative; width:min(260px, calc(100vw - 28px)); margin-bottom:8px; padding:12px 14px 12px; border-radius:16px; border:1px solid var(--line-strong); background:rgba(251,247,235,.97); color:var(--text); box-shadow:0 12px 32px rgba(31,27,22,.16); animation:clPop .22s var(--ease) both; transform-origin:bottom right; }
 #clPetWrap.is-left .cl-prompt{ transform-origin:bottom left; }
 .cl-prompt[hidden]{ display:none; }
 @keyframes clPop{ from{ opacity:0; transform:translateY(8px) scale(.94); } to{ opacity:1; transform:none; } }
@@ -157,7 +157,7 @@ video.preview{ width:100%; border-radius:8px; background:#111; margin-top:16px; 
 #clPetBtn{ pointer-events:auto; position:relative; padding:0; border:none; background:transparent; cursor:grab; touch-action:none; user-select:none; -webkit-user-select:none; -webkit-tap-highlight-color:transparent; display:grid; place-items:center; transition:transform .16s var(--ease); }
 #clPetBtn:active{ cursor:grabbing; transform:scale(.96); }
 #clPetBtn:focus-visible{ outline:2px solid var(--accent); outline-offset:4px; border-radius:14px; }
-#clPetImg{ display:block; width:108px; height:auto; max-height:108px; object-fit:contain; pointer-events:none; filter:drop-shadow(0 6px 14px rgba(31,27,22,.22)); }
+#clPetImg{ display:block; width:108px; height:auto; max-height:108px; object-fit:contain; pointer-events:none; }
 #clPetFallback{ display:inline-flex; align-items:center; justify-content:center; height:42px; padding:0 16px; border-radius:999px; border:1px solid var(--line-strong); background:rgba(251,247,235,.95); color:var(--text); box-shadow:0 8px 24px rgba(31,27,22,.12); font:600 14px/1 inherit; }
 #clPetFallback[hidden]{ display:none; }
 #clPetBadge{ position:absolute; top:2px; right:4px; min-width:20px; height:20px; padding:0 6px; border-radius:999px; background:#e11d48; color:#fff; font:700 11px/20px var(--mono); text-align:center; box-shadow:0 2px 8px rgba(225,29,72,.45); border:2px solid var(--card); pointer-events:none; }
