@@ -110,9 +110,6 @@ function turnstileDisabled(env) {
 }
 // ================= 原子频控 end =================
 
-function clientIpKey(request) {
-  return ipLimitKey(request.headers.get('cf-connecting-ip') || '');
-}
 
 // CORS：只给本站来源回显 Origin（同源、站点 pages.dev 域名及其预览子域、环境变量 ALLOWED_ORIGINS 里的自定义域名）
 const SITE_ORIGINS = ["https://xiaohongshuqushuiyin.pages.dev"];
@@ -177,13 +174,6 @@ function adminNormIp(raw) {
   return '';
 }
 function adminFlagOn(v) { return /^(1|true|yes|on)$/i.test(String(v == null ? '' : v).trim()); }
-function safeEqual(a, b) {
-  a = String(a); b = String(b);
-  const len = Math.max(a.length, b.length);
-  let x = a.length ^ b.length;
-  for (let i = 0; i < len; i++) x |= (i < a.length ? a.charCodeAt(i) : 0) ^ (i < b.length ? b.charCodeAt(i) : 0);
-  return x === 0;
-}
 async function adminTimingSafeEqual(a, b) {
   const enc = new TextEncoder();
   const nonce = new Uint8Array(32);
@@ -1298,7 +1288,6 @@ h2{font-size:16px;margin:24px 0 12px;color:#f1f1f3}
 <div class="panel" id="histList"><div style="color:#9a9aa3;font-size:13px;text-align:center">加载中…</div></div>
 
 <div class="refresh"><button onclick="load()">🔄 刷新</button></div>
-<div class="links"><a href="/admin" id="adminLink">💬 反馈管理</a></div>
 </div><script>
 const COLORS = ['#FE2C55','#25F4EE','#FFC107','#9C27B0','#FF7A1A','#4CAF50'];
 const COUNTRY_ZH = {CN:'中国',US:'美国',JP:'日本',KR:'韩国',HK:'香港',TW:'台湾',MO:'澳门',SG:'新加坡',GB:'英国',DE:'德国',FR:'法国',IT:'意大利',ES:'西班牙',CA:'加拿大',AU:'澳大利亚',NZ:'新西兰',RU:'俄罗斯',IN:'印度',BR:'巴西',MX:'墨西哥',TH:'泰国',MY:'马来西亚',ID:'印度尼西亚',PH:'菲律宾',VN:'越南',TR:'土耳其',AE:'阿联酋',XX:'未知'};
@@ -1524,7 +1513,6 @@ const PL_BLOCK_TTL_MS = 60000;
 const PL_BLOCK_RETRY_MS = 10000;
 const PL_BLOCK_TIMEOUT_MS = 1500;
 const PL_WRITE_TIMEOUT_MS = 10000;
-const PL_RETENTION_MS = 30 * 86400 * 1000;
 const PL_BLOCK_MSG = '访问受限';
 const PL_FP_RE = /^[0-9a-f]{32}$/;
 const PL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
