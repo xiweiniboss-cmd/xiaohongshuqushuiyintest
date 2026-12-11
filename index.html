@@ -382,13 +382,13 @@ body {
       <div class="brand-name">小红书解析</div>
       <div class="brand-sub">原图和视频，存进相册</div>
     </div>
-    <div class="quota-chip">今日剩余 <b id="quotaCount">-</b> 次</div>
+    <div class="quota-chip">本站今日剩余成功解析 <b id="quotaCount">-</b> 次 · 另受共享上游额度保护</div>
   </header>
 
   <section class="hero">
     <h1>把小红书笔记里的原图<br>无水印存下来</h1>
     <p>在笔记右上角点「··· → 复制链接」，粘到下面。图片是无损原图，视频本身就没有水印。</p>
-    <p class="hero-count">本站已解析 <b id="parseCount">-</b> 次</p>
+    <p class="hero-count">本站已解析 <b id="parseCount">-</b> 次 · 另受共享上游额度保护</p>
   </section>
 
   <div class="card work-card">
@@ -820,7 +820,7 @@ async function doParse() {
     if (deviceId) apiUrl += '&deviceId=' + encodeURIComponent(deviceId);
     var headers = jxParseHeaders();
     if (tsToken) headers['X-Turnstile-Token'] = tsToken;
-    const r = await fetch(apiUrl, { headers: headers });
+    const r = await fetch(apiUrl, { headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() } });
     const ct = r.headers.get('content-type') || '';
     const bodyText = await r.text();
     // Safari 对非 JSON 调用 .json() 会报看不懂的英文错，这里先拦截并给中文指引
