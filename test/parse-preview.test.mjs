@@ -30,12 +30,19 @@ function fakeD1(migrated) {
   } };
 }
 let ipN = 10;
-async function run(d1, data, failure) {
+async function run(d1, data, failure, link = LINK, calls = []) {
   const jobs = []; const ctx = { waitUntil: (p) => jobs.push(p) };
   const orig = globalThis.fetch;
-  globalThis.fetch = async (u) => String(u && u.url ? u.url : u).includes('/story/api/') ? (failure?.() || new Response(JSON.stringify({ code: 2000, data }))) : new Response('', { status: 404 });
+  globalThis.fetch = async (u) => {
+    const target = String(u && u.url ? u.url : u);
+    if (target.includes('/story/api/')) {
+      calls.push(new URL(target).pathname);
+      return failure?.(target) || new Response(JSON.stringify({ code: 2000, data }));
+    }
+    return new Response('', { status: 404 });
+  };
   try {
-    const r = new Request('https://example-site.pages.dev/api/parse?url=' + encodeURIComponent(LINK), { headers: { 'cf-connecting-ip': '198.51.100.' + (ipN++), 'x-device-id': '11111111-2222-4333-8444-555555555555' } });
+    const r = new Request('https://example-site.pages.dev/api/parse?url=' + encodeURIComponent(link), { headers: { 'cf-connecting-ip': '198.51.100.' + (ipN++), 'x-device-id': '11111111-2222-4333-8444-555555555555' } });
     Object.defineProperty(r, 'cf', { value: { country: 'CN' } });
     const resp = await worker.fetch(r, { TURNSTILE_DISABLED: '1', PARSE_DB: d1, ...permitted, REDFOX_API_KEY: 'fake' }, ctx);
     while (jobs.length) await jobs.shift();
@@ -90,4 +97,29 @@ test('网关直接返回非 JSON 的 429 仍给出上游限流提示', async () 
   assert.equal(calls, 1);
   const row = d1.db.prepare('SELECT reason FROM parse_log').get();
   assert.match(row.reason, /rate_limit:429/);
+});
+
+test('小红书带分享令牌的图文笔记先调用 queryWorkDetail', async () => {
+  const d1 = fakeD1(true);
+  const calls = [];
+  const share = LINK + '?xsec_token=test-token&type=normal&xsec_source=app_share';
+  const r = await run(d1, {
+    title: '图文笔记',
+    images_list: ['https://sns-img-qc.xhscdn.com/a'],
+  }, null, share, calls);
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual(calls, ['/story/api/xhsUser/queryWorkDetail']);
+  assert.equal((await r.json()).type, 'image');
+});
+
+test('小红书视频笔记调用 videoDownload/xhs', async () => {
+  const d1 = fakeD1(true);
+  const calls = [];
+  const r = await run(d1, {
+    title: '视频笔记',
+    video_url: 'https://sns-video-hw.xhscdn.com/test.mp4',
+  }, null, LINK, calls);
+  assert.equal(r.status, 200, await r.clone().text());
+  assert.deepEqual(calls, ['/story/api/parseWork/videoDownload/xhs']);
+  assert.equal((await r.json()).type, 'video');
 });
