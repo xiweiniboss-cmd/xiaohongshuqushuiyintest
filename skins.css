@@ -1,0 +1,294 @@
+@font-face {
+  font-family: CLSR;
+  src: url("fonts/jx-pixel.woff2") format("woff2");
+  font-display: swap;
+}
+@font-face {
+  font-family: Orbitron;
+  font-weight: 900;
+  src: url("fonts/orbitron-900.woff2") format("woff2");
+  font-display: swap;
+}
+
+/* Keep the original paper palette in jiexi.css. */
+:root:is([data-skin="dark"],[data-skin="closure"]) {
+  color-scheme: dark;
+  --jx-bg: #121519;
+  --jx-bg-deep: #0e1014;
+  --jx-surface: #1e2229;
+  --jx-raised: #2b313a;
+  --jx-raised-hover: #363e49;
+  --jx-text: #f4f5f7;
+  --jx-secondary: #d1d6de;
+  --jx-muted: #a5afbf;
+  --jx-hairline: #363c45;
+  --jx-hairline-strong: #525a66;
+  --jx-control-line: #727d8a;
+  --jx-paper: var(--jx-bg);
+  --jx-paper-glow: #20252e;
+  --jx-rule: var(--jx-hairline);
+  --jx-work-line: var(--jx-hairline);
+  --jx-work-surface: var(--jx-surface);
+  --jx-field-fill: #13171c;
+  --jx-label: var(--jx-secondary);
+  --jx-primary: #deaa80;
+  --jx-primary-hover: #f2bf96;
+  --jx-still-from: #2e3540;
+  --jx-still-to: #191d23;
+  --jx-strip-fill: var(--jx-surface);
+  --jx-work-shadow: 0 14px 32px -18px #0009;
+  --jx-accent: var(--jx-primary);
+  --jx-accent-text: var(--jx-primary);
+  --jx-accent-hover: var(--jx-primary-hover);
+  --jx-on-accent: #1b1410;
+  --jx-positive: #77e0af;
+  --jx-negative: #ff968b;
+  --jx-warning: #ffd28f;
+  --jx-card: var(--jx-surface);
+  --jx-line: var(--jx-hairline);
+  --jx-line-strong: var(--jx-hairline-strong);
+  --jx-text-2: var(--jx-secondary);
+}
+:root[data-skin="closure"] {
+  --jx-bg: #0b0c19;
+  --jx-bg-deep: #090916;
+  --jx-surface: #191931;
+  --jx-raised: #292844;
+  --jx-raised-hover: #38345c;
+  --jx-text: #f5f3ff;
+  --jx-secondary: #d5d3ed;
+  --jx-muted: #b0aecf;
+  --jx-hairline: #393854;
+  --jx-hairline-strong: #59547a;
+  --jx-control-line: #756e98;
+  --jx-work-surface: rgb(22 22 44 / 94%);
+  --jx-work-line: #5a517e;
+  --jx-field-fill: #0d0e20;
+  --jx-primary: #8445ec;
+  --jx-primary-hover: #7132d8;
+  --jx-accent-text: #62f4e7;
+  --jx-on-accent: white;
+  --jx-serif: CLSR, var(--jx-font);
+  --jx-radius-control: 4px;
+  --jx-radius-button: 5px;
+  --jx-radius-card: 8px;
+  --jx-radius-panel: 8px;
+}
+:root[data-skin="paper"] {
+  color-scheme: light;
+  /* 纸面、墨色与细边框。 */
+  --jx-bg: #f4eedc;
+  --jx-bg-deep: #e9dfc6;
+  --jx-film: #101012;
+  --jx-surface: #fbf7eb;
+  --jx-raised: #f1e9d5;
+  --jx-raised-hover: #e8dcc1;
+  --jx-text: #2a2118;
+  --jx-secondary: #564736;
+  --jx-muted: #705f49;
+  --jx-hairline: #dcd1b8;
+  --jx-hairline-strong: #c5b599;
+  /* 输入框、下拉框的边界：与纸面对比 ≥3:1。 */
+  --jx-control-line: #8a7a62;
+
+  /* 纸面主题层。 */
+  --jx-paper: #f5f0e3;
+  --jx-paper-glow: #fffdf5;
+  --jx-rule: #ded4c1;
+  --jx-mark: #8d4d32;
+  --jx-work-line: #ddd1bc;
+  --jx-work-surface: #fffcf5;
+  --jx-field-fill: #f8f4ea;
+  --jx-label: #655443;
+  --jx-primary: #68422e;
+  --jx-primary-hover: #4e3021;
+  --jx-still-from: #f4ecd7;
+  --jx-still-to: #e7d9bb;
+  --jx-strip-fill: #ded1b8;
+  --jx-work-shadow: 0 18px 45px -24px rgb(76 51 27 / 30%), 0 2px 8px rgb(76 51 27 / 4%);
+
+  /* 每站只改这三行。 */
+  --jx-accent: #9c4c26;
+  --jx-accent-hover: #823c1d;
+  --jx-accent-text: #88421f;
+  --jx-on-accent: #ffffff;
+
+  --jx-positive: #2e6e4d;
+  --jx-negative: #ab3027;
+  --jx-warning: #835011;
+  --jx-radius-control: 8px;
+}
+[data-skin="closure"] body {
+  overflow-x: clip;
+  background:
+    linear-gradient(#8072df09 1px, transparent 1px) center top / 40px 40px,
+    linear-gradient(90deg,#8072df09 1px, transparent 1px) center top / 40px 40px,
+    radial-gradient(ellipse at 73% 300px, #31234d 0, transparent 51%),
+    var(--jx-bg);
+}
+/* Native radio controls keep keyboard selection and focus visible. */
+#skins {
+  min-width: 0;
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  margin: 36px 0 0;
+  border: 0;
+  border-top: 1px solid var(--jx-rule);
+  padding: 20px 0 max(44px,env(safe-area-inset-bottom));
+}
+#skins legend { margin: auto; padding: 0 14px; font-size: 14px; color: var(--jx-secondary); }
+.skin-options { display: flex; gap: 6px; max-width: 100%; }
+.skin-options label { position: relative; cursor: pointer; }
+.skin-options input { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.skin-options span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 clamp(9px,3vw,20px);
+  font-size: 14px;
+  border: 1px solid var(--jx-hairline-strong);
+  border-radius: var(--jx-radius-control);
+  color: var(--jx-secondary);
+}
+.skin-options span::before {
+  content: "";
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1px solid #9694a6;
+  background: linear-gradient(125deg,#55ede4 48%,#8445ec 50%);
+}
+.skin-options [value="paper"] + span::before { background: #f4eedc; }
+.skin-options [value="dark"] + span::before { background: #1e2229; }
+.skin-options label:hover span { background: var(--jx-raised); }
+.skin-options input:checked + span {
+  color: var(--jx-text);
+  background: var(--jx-raised);
+  border-color: var(--jx-accent-text);
+  box-shadow: inset 0 0 0 1px var(--jx-accent-text);
+}
+.skin-options input:focus-visible + span { outline: 2px solid var(--jx-accent-text); outline-offset: 3px; }
+.skin-credit { display: none; }
+[data-skin="closure"] .skin-credit { display: block; color: var(--jx-muted); font-size: 12px; text-underline-offset: 3px; }
+
+:root[data-skin] {
+  --jx-font: "PingFang SC","Microsoft YaHei",sans-serif;
+  --bg: var(--jx-bg);
+  --surface: var(--jx-surface);
+  --surface-2: var(--jx-raised);
+  --card: var(--jx-surface);
+  --raised: var(--jx-raised);
+  --raised-hover: var(--jx-raised-hover);
+  --line: var(--jx-hairline);
+  --line-strong: var(--jx-hairline-strong);
+  --control-line: var(--jx-control-line);
+  --border: var(--jx-hairline);
+  --ink: var(--jx-text);
+  --text: var(--jx-text);
+  --fg: var(--jx-text);
+  --text-2: var(--jx-secondary);
+  --text-3: var(--jx-muted);
+  --dim: var(--jx-muted);
+  --muted: var(--jx-muted);
+  --subtle: var(--jx-muted);
+  --accent: var(--jx-primary);
+  --accent-text: var(--jx-on-accent);
+  --accent-fg: var(--jx-on-accent);
+  --accent-hover: var(--jx-primary-hover);
+  --danger: var(--jx-negative);
+  --shadow: var(--jx-work-shadow);
+}
+[data-skin="dark"] body { background: var(--jx-bg); }
+[data-skin="closure"] :is(.wrap,.page) {
+  position: relative;
+  isolation: isolate;
+  width: min(100%,1080px);
+  max-width: none;
+  margin-inline: auto;
+}
+[data-skin="closure"] :is(.wrap,.page)::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0 calc(50% - 50vw) auto;
+  height: 695px;
+  z-index: -1;
+  background:
+    repeating-linear-gradient(0deg,#09071d12 0 1px,transparent 1px 4px),
+    url("closure.webp") calc(50% + min(21vw,250px)) center / min(95vw,1050px) auto no-repeat;
+  mask-image: linear-gradient(transparent, black 21%, black 74%, transparent),
+              linear-gradient(to right, transparent calc(50% - 125px), black calc(50% + 115px));
+  mask-composite: intersect;
+}
+[data-skin="closure"] header { padding-bottom: 15px; border-bottom: 1px solid var(--line); }
+[data-skin="closure"] h1 {
+  margin: 38px 0 14px;
+  font: 400 clamp(32px,4vw,48px)/1.16 CLSR,var(--jx-font);
+  letter-spacing: 0;
+  text-shadow: 3px 3px #57369c;
+}
+[data-skin="closure"] :is(.hero,.lead,.card,.box,main > h1,:where(#wechatBanner)) {
+  width: 53%;
+  max-width: none;
+}
+[data-skin="closure"] .hero .card { width: 100%; }
+[data-skin="closure"] :is(.work,.card,.box) {
+  background: var(--jx-work-surface);
+  border: 1px solid var(--jx-work-line);
+  border-radius: 8px;
+  box-shadow: 0 4px 0 #060712,inset 0 0 0 3px #201f3b;
+}
+[data-skin="closure"] :is(textarea,.input-shell,.field) { border-radius: 4px; }
+[data-skin="closure"] :is(.lead,.hero p) { color: var(--jx-secondary); }
+[data-skin="closure"] :is(.step .ic,.num,.mark,.quota-chip b,.jx-quota b) { color: var(--jx-accent-text); }
+[data-skin="closure"] :is(.steps,.sites,.block,.history,.jxh) { position: relative; }
+@media (max-width: 840px) {
+  [data-skin="closure"] :is(.wrap,.page)::before {
+    height: 370px;
+    background-size: auto, 600px;
+    background-position: center, calc(50% + 25vw) center;
+    mask-image: linear-gradient(transparent 10%,black 30%,black 63%,transparent),
+                linear-gradient(to right,transparent 31%,#0004 55%,black 75%);
+  }
+  [data-skin="closure"] :is(.hero,.lead,.card,.box,main > h1,:where(#wechatBanner)) { width: 100%; }
+  [data-skin="closure"] h1 { font-size: clamp(23px,6.1vw,40px); margin-top: 26px; }
+  [data-skin="closure"] :is(.lead,.hero > p) { width: 66%; font-size:14px; line-height:1.55; text-shadow: 0 1px 4px #0b0c19; }
+  [data-skin="closure"] .hero { margin-top: 0; padding-top: 0; }
+}
+[data-skin="closure"] h1::before {
+  content: "CLOSURE  /  R00A";
+  display: block;
+  width: fit-content;
+  font: 900 11px/15px Orbitron,sans-serif;
+  letter-spacing: .16em;
+  padding-left: 36px;
+  margin-bottom: 16px;
+  color: var(--jx-accent-text);
+  background: repeating-linear-gradient(-60deg,currentColor 0 4px,transparent 4px 7px) left center / 27px 11px no-repeat;
+}
+
+:root[data-skin] {
+  --panel-line: var(--jx-work-line); --panel-shadow: var(--jx-work-shadow);
+  --primary: var(--jx-primary); --primary-hover: var(--jx-primary-hover);
+  --on-primary: var(--jx-on-accent); --field-fill: var(--jx-field-fill);
+  --paper-surface: var(--jx-work-surface); --brand: var(--jx-accent-text);
+  --accent-press: var(--jx-primary-hover); --faint: var(--jx-muted);
+}
+[data-skin="closure"] .hero h1 { font-size: clamp(22px,5.7vw,44px); }
+[data-skin="closure"] .hero { margin-top: 0; }
+[data-skin="closure"] .input-shell textarea { background: transparent; }
+[data-skin="closure"] #result { width: 100%; }
+[data-skin] :is(#clChatSendBtn,.cl-prompt-cta,.logo) { background: var(--jx-primary); color: var(--jx-on-accent); }
+[data-skin] :is(.cl-online-tag.on) { color: var(--jx-positive); }
+[data-skin] :is(.jxh-note-warn,.sizeline.is-warn) { color: var(--jx-warning); }
+[data-skin] :is(.c-msg.is-user .c-bub,.cl-msg.is-user .cl-bub,#toast,.jxh-acts .jxh-re) { color: var(--jx-bg); background: var(--jx-text); }
+@media (max-width: 430px) {
+  .topbar .brand-sub { display: none; }
+  .topbar .brand-name { white-space: nowrap; font-size: 14px; }
+  header.topbar { gap: 7px; }
+  .quota-chip { padding-inline: 6px; font-size: 12px; }
+}
+@media (max-width: 352px) { .topbar .logo { display: none; } }
