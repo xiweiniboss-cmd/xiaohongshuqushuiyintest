@@ -1046,9 +1046,12 @@ const quotaSync = (() => {
     refresh();
   }
 
+  // 详情与下载候选合计最多 5 次 × 25 秒，另留短链跳转、验证及结算时间。
+  const parseTimeoutMs = 180000;
+
   // 仅在本地校验和人机验证通过后创建。读完响应体之前，结算结果仍未知。
   function begin(controller = new AbortController()) {
-    const timer = setTimeout(() => controller.abort(), 40000);
+    const timer = setTimeout(() => controller.abort(), parseTimeoutMs);
     let unknown = true;
     return {
       signal: controller.signal,
