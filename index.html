@@ -394,9 +394,35 @@ body {
         <div class="brand-sub">原图和视频，存进相册</div>
       </div>
       <nav class="coast-only coast-nav" aria-label="快捷操作">
-        <button type="button" id="coastHistory" aria-label="历史解析"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></svg><span>历史解析</span></button>
-        <button type="button" id="coastSkins" aria-label="切换皮肤"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3a4 4 0 0 0 8 0l6 3-2 6-3-1v10H7V11l-3 1-2-6z"/></svg><span>切换皮肤</span></button>
-        <button type="button" id="coastChat" aria-label="在线对话"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11.5a9 8.5 0 0 1-9 8.5q-2 0-4-.8L3 21l1.4-5A9 8.5 0 1 1 21 11.5Z"/><path d="M8.5 10h7m-7 4h4"/></svg><span>在线对话</span></button>
+        <button type="button" id="coastHistory" aria-label="历史解析" aria-controls="jxHist">
+          <svg class="ico" aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="13" cy="12" r="9" fill="#a3ddff" stroke="none"/>
+            <path d="M3 10a9 9 0 1 1 1.6 7M3 5v5h5m4-3v5l3 2"/>
+          </svg>
+          <span>历史解析</span><small>历史</small>
+        </button>
+        <button type="button" id="coastSkins" aria-label="切换皮肤" aria-controls="skins">
+          <svg class="ico" aria-hidden="true" viewBox="0 0 24 24">
+            <path fill="#ffdb72" d="M8 3a4 4 0 0 0 8 0l6 3-2 6-3-1v10H7V11l-3 1-2-6Z"/>
+            <path d="M10 14h4" stroke-width="2.5"/>
+          </svg>
+          <span>切换皮肤</span><small>换肤</small>
+        </button>
+        <button type="button" id="coastChat" aria-label="在线对话" aria-haspopup="dialog" aria-controls="clChatWrap">
+          <svg class="ico" aria-hidden="true" viewBox="0 0 24 24">
+            <path fill="#ffbdc0" d="M21.5 11.5a9.5 8.5 0 0 1-9.5 8.5q-2 0-4-.8L3 21l1.4-5A9.5 8.5 0 1 1 21.5 11.5Z"/>
+            <path d="M8 11.5h.1m3.9 0h.1m3.9 0h.1" stroke-width="2.5"/>
+          </svg>
+          <span>在线对话</span><small>对话</small>
+        </button>
+        <button type="button" id="coastMotion" aria-label="播放背景动图">
+          <svg class="ico" aria-hidden="true" viewBox="0 0 24 24">
+            <circle cx="12" cy="12" r="9.5" fill="#a5efdf"/>
+            <path class="play" d="M10 8v8l6-4Z" fill="currentColor"/>
+            <path class="pause" d="M10 9v6m4-6v6" stroke-width="2.6"/>
+          </svg>
+          <span>播放动图</span><small>播放</small>
+        </button>
       </nav>
       <div class="quota-chip"><span class="coast-hide">本站今日剩余成功解析</span><span class="coast-only">今日剩余</span> <b id="quotaCount">-</b> 次</div>
     </header>
@@ -423,7 +449,16 @@ body {
             <button class="btn-ghost" id="pasteBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2"/></svg>粘贴</button>
           </div>
         </div>
-        <button class="btn-primary" id="parseBtn" style="width:100%;margin-top:14px"><span class="coast-only"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4m0 6v4q0 2-2 2h-4m-6 0H5q-2 0-2-2v-4m0-3h18"/></svg>开始</span>解析</button>
+        <button class="btn-primary" id="parseBtn" style="width:100%;margin-top:14px">
+          <span class="coast-hide">解析</span>
+          <span class="coast-only shutter">
+            <svg class="ico" viewBox="0 0 24 24" aria-hidden="true">
+              <circle cx="12" cy="12" r="10"/>
+              <path d="M13.2 2.1 7.4 12m13.7-4.1H9.7m10.2 10.2L14.3 8m-3.5 13.9 5.8-9.9M2.9 16h11.4M4.1 5.9 9.7 16"/>
+            </svg>
+            <span class="ready">开始解析</span><span class="busy">正在解析…</span>
+          </span>
+        </button>
         <div id="tsParseWidget" style="display:none;margin-top:10px"></div>
         <div class="coast-only coast-stats"></div>
         <div class="hint coast-hide">请仅保存你自己的作品，或已获授权保存的内容。<br>无需登录，服务器直接抓取笔记页面</div>
@@ -494,7 +529,7 @@ body {
   </div>
 </div>
 
-<div id="toast"></div>
+<div id="toast" role="status"></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -1008,8 +1043,14 @@ fetch('/api/stats').then((r) => r.json()).then((j) => {
 $('pasteBtn').onclick = async () => {
   try {
     const t = await navigator.clipboard.readText();
-    if (t) { $('linkInput').value = t; toast('已粘贴'); }
-    else toast('剪贴板是空的');
+    if (t) {
+      $('linkInput').value = t;
+      const paste = $('pasteBtn');
+      paste.dataset.pasted = '';
+      clearTimeout(paste.confirmTimer);
+      paste.confirmTimer = setTimeout(() => delete paste.dataset.pasted, 1400);
+      toast('已粘贴');
+    } else toast('剪贴板是空的');
   } catch {
     $('linkInput').focus();
     toast('请手动粘贴（长按输入框）');
