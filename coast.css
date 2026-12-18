@@ -61,6 +61,24 @@
   padding: max(26px, env(safe-area-inset-top)) var(--edge) 64px;
   background: url("rossi-coast.webp") 74% top / cover no-repeat;
 }
+/* The poster and film share their crop. Keep the sky effects in front of both. */
+[data-skin="rossi"] .coast-film {
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity .23s ease-out;
+}
+[data-skin="rossi"] .coast-film.is-ready { opacity: 1; }
+[data-skin="rossi"] #coastPortrait {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: 74% top;
+}
 [data-skin="rossi"] .coast-scene::after {
   content: "";
   position: absolute;
@@ -261,6 +279,19 @@
     min-height: 0;
   }
   [data-skin="rossi"] .coast-scene::after { display: none; }
+  [data-skin="rossi"] .coast-film {
+    top: var(--bar-height);
+    height: var(--art-height);
+  }
+  [data-skin="rossi"] #coastPortrait { object-position: 73% top; }
+  [data-skin="rossi"] .coast-film::after {
+    position: absolute;
+    content: "";
+    inset: 0;
+    background:
+      radial-gradient(ellipse 56% 39% at 11% 32%, #eff9ffe0, transparent),
+      linear-gradient(transparent 72%,var(--jx-bg) 100%);
+  }
   [data-skin="rossi"] .has-breeze:not(.out-of-view)::before {
     top: var(--bar-height);
     height: var(--art-height);
@@ -540,6 +571,7 @@
   [data-skin="rossi"] .coast-nav button[id] { width: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
+  [data-skin="rossi"] .coast-film,
   [data-skin="rossi"] :is(button, .jxh-acts a, .skin-options span, footer summary, .original-work a),
   [data-skin="rossi"] #parseBtn::before, [data-skin="rossi"] #parseBtn::after { transition: none; }
 }

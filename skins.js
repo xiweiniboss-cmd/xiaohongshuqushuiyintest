@@ -22,6 +22,32 @@
     const scene = select('.coast-scene');
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const motionKey = 'jx-coast-motion';
+    const portrait = select('#coastPortrait');
+    const film = portrait.parentElement;
+    const shouldPlay = () => root.dataset.skin === 'rossi' &&
+      scene.classList.contains('has-breeze') &&
+      !scene.classList.contains('out-of-view') && !document.hidden;
+    function syncFilm() {
+      if (!shouldPlay()) {
+        portrait.pause();
+        return;
+      }
+      // Avoid fetching the movie for static themes and reduced-motion visits.
+      if (!portrait.hasAttribute('src')) {
+        portrait.muted = true;
+        portrait.src = matchMedia('(max-width: 850px)').matches
+          ? portrait.dataset.mobileSrc : portrait.dataset.src;
+      }
+      if (!portrait.paused || portrait.error) return;
+      portrait.play().catch(error => {
+        if (error.name === 'NotAllowedError') {
+          document.addEventListener('pointerup', syncFilm, { once: true });
+        }
+      });
+    }
+    portrait.addEventListener('playing', () => film.classList.add('is-ready'));
+    portrait.addEventListener('error', () => film.classList.remove('is-ready'));
+    document.addEventListener('visibilitychange', syncFilm);
     let preference;
     try { preference = localStorage.getItem(motionKey); } catch {}
     function setMotion() {
@@ -32,6 +58,7 @@
       motion.setAttribute('aria-label', motion.title);
       motion.querySelector('span').textContent = action + '动图';
       motion.querySelector('small').textContent = action;
+      syncFilm();
     }
     setMotion();
     motion.onclick = () => {
@@ -43,7 +70,8 @@
     if ('IntersectionObserver' in window) {
       new IntersectionObserver(([entry]) => {
         scene.classList.toggle('out-of-view', !entry.isIntersecting);
-      }).observe(scene);
+        syncFilm();
+      }).observe(film);
     }
     window.addEventListener('storage', event => {
       if (event.key === motionKey) {
@@ -60,6 +88,7 @@
 
     // Keep the live counters and their existing listeners when changing the layout.
     syncLayout = coast => {
+      syncFilm();
       input.placeholder = coast ? '粘贴笔记链接或分享文字…' : placeholder;
       if (coast) {
         stats.append(count, quota, note);
