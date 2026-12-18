@@ -374,42 +374,63 @@ body {
 #parseBtn:hover { background: var(--primary-hover); }
 </style>
 <link rel="stylesheet" href="/skins.css">
+<link rel="stylesheet" href="/coast.css">
 <script src="/skins.js"></script>
 <script defer src="/closure-motion.js"></script>
 </head>
 <body>
 <div class="wrap">
-  <header class="topbar">
-    <div class="logo"><svg viewBox="0 0 24 24" fill="none"><rect x="5" y="4" width="14" height="16" rx="2" stroke="#fff" stroke-width="1.8"/><path d="M12 9v6m0 0-2.5-2.5M12 15l2.5-2.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-    <div>
-      <div class="brand-name">小红书解析</div>
-      <div class="brand-sub">原图和视频，存进相册</div>
-    </div>
-    <div class="quota-chip">本站今日剩余成功解析 <b id="quotaCount">-</b> 次</div>
-  </header>
-  <small id="quotaNote" role="status"></small>
+  <div class="coast-scene">
+    <header class="topbar">
+      <svg class="coast-only coast-logo" viewBox="0 0 44 40" aria-hidden="true">
+        <path fill="currentColor" d="M1 13Q1 7 7 7h5l3-5h13l3 5h6q6 0 6 6v19q0 6-6 6H7q-6 0-6-6Z"/>
+        <circle fill="none" stroke="white" stroke-width="3.2" cx="22" cy="22" r="10"/>
+        <path fill="white" d="M22 15q1 6 7 7-6 1-7 7-1-6-7-7 6-1 7-7"/>
+        <circle fill="white" cx="36" cy="14" r="2"/>
+      </svg>
+      <div class="logo"><svg viewBox="0 0 24 24" fill="none"><rect x="5" y="4" width="14" height="16" rx="2" stroke="#fff" stroke-width="1.8"/><path d="M12 9v6m0 0-2.5-2.5M12 15l2.5-2.5" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
+      <div>
+        <div class="brand-name">小红书解析</div>
+        <div class="brand-sub">原图和视频，存进相册</div>
+      </div>
+      <nav class="coast-only coast-nav" aria-label="快捷操作">
+        <button type="button" id="coastHistory" aria-label="历史解析"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7M3 5v6h6m3-4v5l3 2"/></svg><span>历史解析</span></button>
+        <button type="button" id="coastSkins" aria-label="切换皮肤"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M8 3a4 4 0 0 0 8 0l6 3-2 6-3-1v10H7V11l-3 1-2-6z"/></svg><span>切换皮肤</span></button>
+        <button type="button" id="coastChat" aria-label="在线对话"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M21 11.5a9 8.5 0 0 1-9 8.5q-2 0-4-.8L3 21l1.4-5A9 8.5 0 1 1 21 11.5Z"/><path d="M8.5 10h7m-7 4h4"/></svg><span>在线对话</span></button>
+      </nav>
+      <div class="quota-chip"><span class="coast-hide">本站今日剩余成功解析</span><span class="coast-only">今日剩余</span> <b id="quotaCount">-</b> 次</div>
+    </header>
+    <small id="quotaNote" role="status"></small>
 
-  <section class="hero">
-    <h1>把小红书笔记里的原图<br>无水印存下来</h1>
-    <p>在笔记右上角点「··· → 复制链接」，粘到下面。图片是无损原图，视频本身就没有水印。</p>
-    <p class="hero-count">本站已解析 <b id="parseCount">-</b> 次</p>
-  </section>
+    <div class="coast-main">
+      <section class="hero">
+        <h1><span class="coast-hide">把小红书笔记里的原图<br>无水印存下来</span><span class="coast-only coast-title">小红书<br>无水印解析<svg aria-hidden="true" viewBox="0 0 100 80"><path d="M6 49Q11 0 20 2Q28 1 13 50ZM33 53Q68 6 72 18Q77 23 39 59ZM49 70Q99 47 96 65Q95 70 50 78Z"/></svg></span></h1>
+        <p class="coast-only coast-sub"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.8"/><path d="m3.5 18 5-5 3 3 4.5-5 5 5"/></svg>高清原图<i></i><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><rect x="2" y="5" width="14" height="14" rx="3"/><path d="m16 10 6-4v12l-6-4"/></svg>无水印视频<i></i><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2 4 5v6q0 7 8 11 8-4 8-11V5Z"/><path d="m8.5 12 2.4 2.4 4.8-5"/></svg>无需登录</p>
+        <p class="coast-hide">在笔记右上角点「··· → 复制链接」，粘到下面。图片是无损原图，视频本身就没有水印。</p>
+        <p class="hero-count">本站已解析 <b id="parseCount">-</b> 次</p>
+      </section>
 
-  <div class="card work-card">
-    <label class="link-label" for="linkInput">笔记分享链接</label>
-    <div class="input-shell">
-      <textarea id="linkInput" placeholder="粘贴小红书链接，例如 http://xhslink.cn/o/xxxxx"></textarea>
-      <div class="input-tools">
-        <button class="btn-ghost" id="pasteBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2"/></svg>粘贴</button>
+      <div class="card work-card">
+        <div class="coast-label">
+          <label class="link-label" for="linkInput"><span class="coast-only"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="m10 13 4-4m-6 1-3 3a4.3 4.3 0 0 0 6 6l3-3m-4-8 3-3a4.3 4.3 0 0 1 6 6l-3 3"/></svg></span>笔记分享链接</label>
+          <button class="coast-only" id="coastHelp" type="button" aria-controls="coastGuide" aria-expanded="false">如何复制链接<svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-1.5 1-1.5 1.5-1.5 2.5m0 3v.1"/></svg></button>
+        </div>
+        <p id="coastGuide" class="coast-only" hidden>打开小红书笔记，点右上角的分享按钮，选择「复制链接」，再回到这里粘贴。整段分享文字也可以直接粘贴。</p>
+        <div class="input-shell">
+          <textarea id="linkInput" placeholder="粘贴小红书链接，例如 http://xhslink.cn/o/xxxxx"></textarea>
+          <div class="input-tools">
+            <button class="coast-only" id="coastClear" type="button">清空</button>
+            <button class="btn-ghost" id="pasteBtn"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2"/></svg>粘贴</button>
+          </div>
+        </div>
+        <button class="btn-primary" id="parseBtn" style="width:100%;margin-top:14px"><span class="coast-only"><svg class="ico" aria-hidden="true" viewBox="0 0 24 24"><path d="M3 9V5q0-2 2-2h4m6 0h4q2 0 2 2v4m0 6v4q0 2-2 2h-4m-6 0H5q-2 0-2-2v-4m0-3h18"/></svg>开始</span>解析</button>
+        <div id="tsParseWidget" style="display:none;margin-top:10px"></div>
+        <div class="coast-only coast-stats"></div>
+        <div class="hint coast-hide">请仅保存你自己的作品，或已获授权保存的内容。<br>无需登录，服务器直接抓取笔记页面</div>
       </div>
     </div>
-    <button class="btn-primary" id="parseBtn" style="width:100%;margin-top:14px">解析</button>
-    <div id="tsParseWidget" style="display:none;margin-top:10px"></div>
-<div class="hint">请仅保存你自己的作品，或已获授权保存的内容。<br>无需登录，服务器直接抓取笔记页面</div>
   </div>
-
-
-  <section class="steps">
+  <section class="steps coast-hide">
     <div class="step"><div class="ic">01</div><div class="t">复制链接</div><div class="d">笔记里点分享</div></div>
     <svg class="ico step-sep" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14m-5-5 5 5-5 5"/></svg>
     <div class="step"><div class="ic">02</div><div class="t">粘贴解析</div><div class="d">贴进来点解析</div></div>
@@ -436,11 +457,12 @@ body {
     <div class="jxh-msg" id="jxhMsg" aria-live="polite"></div>
   </section>
 
-  <footer>仅供个人学习与收藏使用，请尊重原作者版权<br>请勿用于商用或跨平台搬运<br><span class="jx-privacy">为防滥用，本站会记录解析链接、IP、归属地和设备标识与特征，保留 30 天。</span><br><button type="button" id="rightsComplaint">版权投诉</button>
-    <details><summary>隐私说明</summary><p>服务器使用设备 ID 和根据浏览器及屏幕特征生成的指纹来限制滥用。清空历史仅删除本浏览器保存的解析历史。如需查询或申请删除服务器记录，请点击右下角可露希尔桌宠发起在线对话并告知站点、解析时间。</p></details></footer>
+  <footer><span class="coast-only">请仅保存自己的作品或已获授权的内容。</span><span class="coast-hide">仅供个人学习与收藏使用，请尊重原作者版权<br>请勿用于商用或跨平台搬运</span><br><span class="jx-privacy">为防滥用，本站会记录解析链接、IP、归属地和设备标识与特征，保留 30 天。</span><br><button type="button" id="rightsComplaint">版权投诉</button>
+    <details><summary>隐私说明</summary><p>服务器使用设备 ID 和根据浏览器及屏幕特征生成的指纹来限制滥用。清空历史仅删除本浏览器保存的解析历史。如需查询或申请删除服务器记录，请通过在线对话联系站长并告知站点、解析时间。</p></details></footer>
   <fieldset id="skins">
     <legend>切换显示皮肤</legend>
     <div class="skin-options">
+      <label><input type="radio" name="skin" value="rossi"><span>洛茜</span></label>
       <label><input type="radio" name="skin" value="closure"><span>可露希尔</span></label>
       <label><input type="radio" name="skin" value="dark"><span>深色</span></label>
       <label><input type="radio" name="skin" value="paper"><span>浅色</span></label>
@@ -898,7 +920,7 @@ function renderResult(data) {
       <div class="grid" id="imgGrid">` +
       data.images.map((img, i) =>
         `<div class="thumb" data-i="${i}">
-           <img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(img.url_webp)}" data-proxy="${esc(mediaProxy(img.url_webp))}" alt="图${i + 1}">
+           <img loading="lazy" decoding="async" referrerpolicy="no-referrer" src="${esc(img.url_webp)}" data-proxy="${esc(mediaProxy(img.url_webp))}" alt="查看图片 ${i + 1}" role="button" tabindex="0">
            <button class="dl" data-i="${i}">保存</button>
          </div>`).join('') +
       `</div>
@@ -906,7 +928,10 @@ function renderResult(data) {
   }
   box.innerHTML = html;
   box.style.display = 'block';
-  box.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  // Measure after the pending status card above the result has been removed.
+  requestAnimationFrame(() => {
+    box.scrollIntoView({ behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' });
+  });
 
   if (data.type === 'video') {
     // 代理播不了就回退直链
@@ -928,9 +953,15 @@ function renderResult(data) {
         im.removeEventListener('error', h);
         if (im.dataset.proxy) im.src = im.dataset.proxy;
       }, { once: true });
+      im.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          im.click();
+        }
+      });
       im.parentElement.addEventListener('click', (e) => {
         const i = +e.currentTarget.dataset.i;
-        if (e.target.classList.contains('dl')) { downloadImage(data.images[i], i, n); }
+        if (e.target.classList.contains('dl')) { downloadImage(data.images[i], i, data.images.length); }
         else { openLightbox(i); }
       });
     });
@@ -948,10 +979,17 @@ function openLightbox(i) {
   el.onerror = () => { el.onerror = null; el.src = mediaProxy(previewUrl); };
   el.src = previewUrl;
   $('lightbox').classList.add('show');
+  $('lbClose').focus({ preventScroll: true });
 }
-$('lbClose').onclick = () => $('lightbox').classList.remove('show');
+$('lbClose').onclick = () => {
+  $('lightbox').classList.remove('show');
+  document.querySelectorAll('#imgGrid .thumb img')[lbIndex]?.focus({ preventScroll: true });
+};
+$('lightbox').addEventListener('keydown', e => {
+  if (e.key === 'Escape') $('lbClose').click();
+});
 $('lightbox').addEventListener('click', (e) => {
-  if (e.target.id === 'lightbox') $('lightbox').classList.remove('show');
+  if (e.target.id === 'lightbox') $('lbClose').click();
 });
 $('lbSave').onclick = () => {
   if (lbIndex >= 0) {
