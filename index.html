@@ -8,7 +8,7 @@
 <meta name="description" content="粘贴小红书分享链接，保存笔记里的原图和无水印视频。">
 <meta name="theme-color" content="#f4eedc">
 <script src="/skins.js?v=perf1"></script>
-<script defer src="/video-save.js?v=1"></script>
+<script defer src="/video-save.js?v=2"></script>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23141415'/%3E%3Cpath d='M14 24V14h10M40 14h10v10M50 40v10H40M24 50H14V40' fill='none' stroke='%23FF2442' stroke-width='4'/%3E%3Cpath d='M27 22v20l16-10z' fill='%23FF2442'/%3E%3C/svg%3E">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="小红书无水印解析">
@@ -635,7 +635,10 @@ function cleanName(s) {
 }
 
 // ---------- 下载提示框 ----------
+let cancelVideo = null, pendingProbe = null, videoGeneration = 0;
 function openSheet(title, desc, confirmText, action) {
+  window.JxVideoSave?.reset?.();
+  cancelVideo?.();
   $('sheetTitle').textContent = title;
   $('sheetDesc').textContent = desc;
   $('sheetProg').textContent = '';
@@ -644,7 +647,15 @@ function openSheet(title, desc, confirmText, action) {
   sheetAction = action;
   $('sheetWrap').classList.add('show');
 }
+window.addEventListener('pagehide', () => {
+  videoGeneration++;
+  pendingProbe?.abort();
+  pendingProbe = null;
+  closeSheet();
+});
 function closeSheet() {
+  cancelVideo?.();
+  cancelVideo = null;
   $('sheetWrap').classList.remove('show');
   sheetAction = null;
 }
@@ -653,46 +664,75 @@ $('sheetCancel').onclick = closeSheet;
 $('sheetConfirm').onclick = async () => {
   if (!sheetAction) return;
   $('sheetConfirm').disabled = true;
+  const action = sheetAction;
   try {
-    const r = await sheetAction();
+    const r = await action();
     if (r === 'keep') return; // 等用户再点一次「点这里保存」
   } catch (e) {
     toast('下载失败：' + (e.message || e));
   }
-  closeSheet();
+  if (sheetAction === action) closeSheet();
 };
 
 // ---------- 媒体获取：代理 -> blob；失败抛错由调用方兜底 ----------
 async function fetchBlob(url, onProgress) {
-  const r = await fetch(mediaProxy(url), { referrerPolicy: 'no-referrer' });
-  if (!r.ok) throw new Error('媒体加载失败(' + r.status + ')');
-  if (onProgress && r.body && r.body.getReader) {
-    const total = +r.headers.get('content-length') || 0;
-    const reader = r.body.getReader();
+  const href = mediaProxy(url);
+  if (!onProgress) {
+    const r = await fetch(href, {referrerPolicy:'no-referrer'});
+    if (!r.ok) throw new Error('媒体加载失败(' + r.status + ')');
+    return r.blob();
+  }
+  if (!window.AbortController) return null;
+  const ctrl = new AbortController();
+  let r, reader, timer, doneReading = false;
+  const stop = cancelVideo = () => {
+    if (ctrl.signal.aborted) return;
+    if (!doneReading) (reader || r?.body)?.cancel()?.catch(()=>{});
+    ctrl.abort();
+  };
+  function arm() {
+    clearTimeout(timer);
+    timer = setTimeout(stop,45000);
+  }
+  try {
+    arm();
+    r = await fetch(href, {signal:ctrl.signal, referrerPolicy:'no-referrer'});
+    if (ctrl.signal.aborted || r.status !== 200 || r.headers.has('content-range')) throw new Error('响应不完整');
+    const encoding = r.headers.get('content-encoding');
+    const total = encoding && encoding !== 'identity' ? 0 : Number(r.headers.get('content-length')) || 0;
+    if (total > BIG_DL || !r.body?.getReader) return null;
+    reader = r.body.getReader();
     const chunks = [];
-    let received = 0;
-    let nextPaint = 0;
+    let received = 0, nextPaint = 0;
     onProgress(0, total);
     for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
+      const {done,value} = await reader.read();
+      if (ctrl.signal.aborted) throw new Error('下载超时');
+      if (done) { doneReading = true; break; }
+      received += value.byteLength;
+      if (received > BIG_DL) return null;
+      if (total && received > total) throw new Error('文件长度不符');
       chunks.push(value);
-      received += value.byteLength || value.length || 0;
       if (Date.now() >= nextPaint || received === total) {
+        arm();
         nextPaint = Date.now() + 80;
         onProgress(received, total);
       }
     }
-    try { reader.releaseLock(); } catch(e){}
-    return new Blob(chunks, { type: r.headers.get('content-type') || 'application/octet-stream' });
+    if (!received || (total && received !== total)) throw new Error('文件下载不完整');
+    return new Blob(chunks, {type:r.headers.get('content-type') || 'application/octet-stream'});
+  } finally {
+    clearTimeout(timer);
+    if (cancelVideo === stop) cancelVideo = null;
+    stop();
+    reader?.releaseLock();
   }
-  return await r.blob();
 }
 function fmtMB(b){ return (b/1048576).toFixed(1) + ' MB'; }
 function setSheetProg(received, total){
   const prog = document.getElementById('sheetProg');
   if (total > 0) {
-    const pct = Math.min(100, Math.round(received / total * 100));
+    const pct = Math.min(99, Math.floor(received / total * 100));
     prog.innerHTML = '<div class="track"><div class="bar" style="width:' + pct + '%"></div></div>' +
       '<div>正在获取视频…' + pct + '%（' + fmtMB(received) + ' / ' + fmtMB(total) + '）</div>';
   } else if (received > 0) {
@@ -796,7 +836,9 @@ async function downloadAllImages() {
 const BIG_DL = 100 * 1048576, HUGE_FILE = 500 * 1048576, PROBE_TIMEOUT = 2000;
 function fmtSize(b) { return b >= 1073741824 ? (b / 1073741824).toFixed(1) + ' GB' : Math.max(1, Math.round(b / 1048576)) + ' MB'; }
 async function probeVideoSize(url) {
+  pendingProbe?.abort();
   const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  pendingProbe = ctrl;
   const timer = setTimeout(() => ctrl && ctrl.abort(), PROBE_TIMEOUT);
   try {
     const r = await fetch(mediaProxy(url), { headers: { Range: 'bytes=0-0' }, referrerPolicy: 'no-referrer', signal: ctrl ? ctrl.signal : undefined });
@@ -804,12 +846,13 @@ async function probeVideoSize(url) {
     const m = /\/(\d+)\s*$/.exec(r.headers.get('content-range') || '');
     if (r.status === 206 && m) size = Number(m[1]);
     else if (r.status === 200) { const cl = Number(r.headers.get('content-length')); if (cl > 0) size = cl; }
-    try { if (r.body && r.body.cancel) r.body.cancel(); } catch (e) {}
+    try { r.body?.cancel()?.catch(()=>{}); } catch (e) {}
     return Number.isFinite(size) && size > 0 ? size : null;
   } catch (e) {
     return null;
   } finally {
     clearTimeout(timer);
+    if (pendingProbe === ctrl) pendingProbe = null;
   }
 }
 function showVideoSize(size) {
@@ -830,31 +873,40 @@ function nativeVideoDownload(url, name) {
   if (sent) sent.style.display = 'block';
 }
 async function downloadVideo() {
+  const data = currentData;
+  if (!data) return;
   const url = currentData.video_url;
   const name = cleanName(currentData.title) + '.mp4';
   const btn = $('dlVideoBtn');
   if (btn) { btn.disabled = true; btn.textContent = '正在检查文件大小…'; }
   let size = null;
+  const generation = videoGeneration;
   try { size = await (currentData._sizeP || (currentData._sizeP = probeVideoSize(url))); } catch (e) {}
+  if (data !== currentData) return;
   if (btn) { btn.disabled = false; btn.textContent = '下载视频'; }
+  if (generation !== videoGeneration) return;
   showVideoSize(size);
   if ($('dlSent')) $('dlSent').style.display = 'none';
   const href = mediaProxy(url) + '&download=1&filename=' + encodeURIComponent(name);
-  if (window.JxVideoSave?.start(href, name, {size, share: true})) return;
+  if (window.JxVideoSave?.start(href, name, {size, share: true, trigger: btn})) return;
   if (size === null || size > BIG_DL) { nativeVideoDownload(url, name); return; }
   openSheet(
     '保存无水印视频',
     '点击开始下载后会获取视频并弹出系统分享，请选择"存储视频"。若获取失败会自动在新页面打开视频。',
     '开始下载',
     async () => {
+      const action = sheetAction;
       setSheetProg(0, 0);
       let file = null;
       const fb = () => { openHttp(url); toast('已在新页面打开视频，点击分享按钮选择"存储视频"', 3400); };
       try {
         const blob = await fetchBlob(url, setSheetProg);
+        if (action !== sheetAction || currentData !== data) return;
+        if (!blob) return nativeVideoDownload(url, name);
         file = new File([blob], name, { type: 'video/mp4' });
         if (await systemShare([file], currentData.title)) toast('已调起系统分享');
       } catch (e) {
+        if (action !== sheetAction || currentData !== data) return;
         if (e && e.needTap && file) return askTapToSave([file], currentData.title, fb);
         openHttp(url);
         toast('已在新页面打开视频，点击分享按钮选择"存储视频"', 3400);
@@ -882,6 +934,8 @@ async function doParse() {
   if ($('parseBtn').disabled) return;
   const text = $('linkInput').value.trim();
   if (!text) { toast('请先粘贴小红书分享链接'); return; }
+  window.JxVideoSave?.reset?.();
+  currentData = null;
   $('result').style.display = 'none';
   $('status').style.display = 'block';
   $('statusText').textContent = '正在解析，请稍候…';
@@ -936,6 +990,8 @@ function esc(s) {
 }
 
 function renderResult(data) {
+  closeSheet();
+  window.JxVideoSave?.reset?.();
   const box = $('result');
   let html = '';
   if (data.type === 'video') {
