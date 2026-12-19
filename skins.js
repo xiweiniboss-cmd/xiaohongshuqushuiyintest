@@ -5,9 +5,17 @@
   const colors = new Map([['rossi', '#eaf6ff'], ['closure', '#0b0c19'], ['dark', '#121519'], ['paper', '#f4eedc']]);
   const theme = document.querySelector('meta[name="theme-color"]');
   let syncLayout;
+  // 只有切换到可露希尔主题时才初始化其画布和动效控件。
+  let motion;
   function apply(value) {
     root.dataset.skin = colors.has(value) ? value : 'rossi';
     theme.content = colors.get(root.dataset.skin);
+    if (root.dataset.skin === 'closure' && document.readyState !== 'loading' && !motion) {
+      motion = document.createElement('script');
+      motion.src = '/closure-motion.js';
+      motion.onerror = () => { motion.remove(); motion = null; };
+      document.head.appendChild(motion);
+    }
     const control = document.querySelector('#skins input[value="' + root.dataset.skin + '"]');
     if (control) control.checked = true;
     if (syncLayout) syncLayout(root.dataset.skin === 'rossi');
@@ -15,6 +23,15 @@
   let saved;
   try { saved = localStorage.getItem(key); } catch {}
   apply(saved);
+  // 仅默认皮肤提前请求首屏主图，避免其他主题浪费流量。
+  if (root.dataset.skin === 'rossi') {
+    const poster = document.createElement('link');
+    poster.rel = 'preload';
+    poster.as = 'image';
+    poster.href = '/rossi-coast.webp';
+    poster.fetchPriority = 'high';
+    document.head.appendChild(poster);
+  }
   document.addEventListener('DOMContentLoaded', () => {
     const select = selector => document.querySelector(selector);
     const input = select('#linkInput');
@@ -22,7 +39,21 @@
     const reduce = matchMedia('(prefers-reduced-motion: reduce)');
     const portrait = select('#coastPortrait');
     const film = portrait.parentElement;
-    const shouldPlay = () => root.dataset.skin === 'rossi' &&
+    // 首屏先用静态图。省流量或弱网时不下载装饰视频。
+    let filmReady = false;
+    function scheduleFilm() {
+      setTimeout(() => {
+        filmReady = true;
+        syncFilm();
+      }, 3000);
+    }
+    if (document.readyState === 'complete') scheduleFilm();
+    else window.addEventListener('load', scheduleFilm, { once: true });
+    const canAnimate = () => {
+      const net = navigator.connection;
+      return !net || (!net.saveData && !['slow-2g', '2g', '3g'].includes(net.effectiveType));
+    };
+    const shouldPlay = () => filmReady && canAnimate() && root.dataset.skin === 'rossi' &&
       scene.classList.contains('has-breeze') &&
       !scene.classList.contains('out-of-view') && !document.hidden;
     function syncFilm() {
@@ -32,6 +63,8 @@
       }
       // Avoid fetching the movie for static themes and reduced-motion visits.
       if (!portrait.hasAttribute('src')) {
+        // 用户已经开始处理链接时，先让出带宽，清空后再播放。
+        if (input.value.trim()) return;
         portrait.muted = true;
         portrait.src = matchMedia('(max-width: 850px)').matches
           ? portrait.dataset.mobileSrc : portrait.dataset.src;
@@ -46,6 +79,9 @@
     portrait.addEventListener('playing', () => film.classList.add('is-ready'));
     portrait.addEventListener('error', () => film.classList.remove('is-ready'));
     document.addEventListener('visibilitychange', syncFilm);
+    input.addEventListener('input', () => {
+      if (!input.value && !portrait.hasAttribute('src')) syncFilm();
+    });
     function syncMotionPreference() {
       scene.classList.toggle('has-breeze', !reduce.matches);
       syncFilm();

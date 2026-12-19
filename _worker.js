@@ -848,6 +848,7 @@ async function resolveNoteId(shareText) {
       break;
     }
     const loc = r.headers.get('location');
+    r.body?.cancel().catch(() => {});
     if (!loc || r.status < 300 || r.status >= 400) break;
     const next = new URL(loc, url);
     if (!hostMatches(next.hostname, XHS_PAGE_HOSTS)) break; // 跳出小红书域名就停，不再跟
@@ -1010,7 +1011,25 @@ function parseRateError(rate) {
   return response;
 }
 
-async function handleParse(request, env) {
+// 只有非关键统计可在响应后完成。额度和计费仍须同步确认。
+async function recordParseStats(kv, cf, ip, deviceId) {
+  const cc = String(cf.country || 'XX').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) || 'XX';
+  const entry = { t: Date.now(), ip, dev: deviceId || '', cc, region: cf.region || '', city: cf.city || '' };
+  async function increment(key) {
+    const current = Number((await kv.get(key)) || 0);
+    await kv.put(key, String(current + 1));
+  }
+  async function history() {
+    const key = 'parsehist_xhs';
+    const raw = await kv.get(key);
+    let list;
+    try { list = JSON.parse(raw || '[]'); } catch {}
+    await kv.put(key, JSON.stringify([entry, ...(Array.isArray(list) ? list.slice(0, 19) : [])]));
+  }
+  await Promise.allSettled([increment('stats_parse_xhs'), increment('geoparse_xhs_' + cc), history()]);
+}
+
+async function handleParse(request, env, ctx) {
   const trace = [];
   try {
     const apiKey = (env.REDFOX_API_KEY || '').trim();
@@ -1056,41 +1075,10 @@ async function handleParse(request, env) {
           media: result.type === 'image' ? (imgs.length > 1 ? 'images' : 'image') : 'video',
         });
       }
-      // 本站解析次数统计（仅成功计数）
       if (env.FEEDBACK_KV) {
-        try {
-          const cur = Number((await env.FEEDBACK_KV.get('stats_parse_xhs')) || 0);
-          await env.FEEDBACK_KV.put('stats_parse_xhs', String(cur + 1));
-        } catch {}
-      }
-      // 解析者归属地分布（按站点+国家聚合）
-      if (env.FEEDBACK_KV) {
-        try {
-          const cf = request.cf || {};
-          const cc = String(cf.country || 'XX').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) || 'XX';
-          const gk = 'geoparse_xhs_' + cc;
-          const gc = Number((await env.FEEDBACK_KV.get(gk)) || 0);
-          await env.FEEDBACK_KV.put(gk, String(gc + 1));
-        } catch {}
-      }
-      // 最近解析记录（每站保留最近 20 条）
-      if (env.FEEDBACK_KV) {
-        try {
-          const cf2 = request.cf || {};
-          const hk = 'parsehist_xhs';
-          let hist = [];
-          try { hist = JSON.parse((await env.FEEDBACK_KV.get(hk)) || '[]'); } catch {}
-          if (!Array.isArray(hist)) hist = [];
-          hist.unshift({
-            t: Date.now(),
-            ip: parseIp,
-            dev: deviceId || '',
-            cc: String(cf2.country || 'XX').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 2) || 'XX',
-            region: cf2.region || '',
-            city: cf2.city || '',
-          });
-          await env.FEEDBACK_KV.put(hk, JSON.stringify(hist.slice(0, 20)));
-        } catch {}
+        const stats = recordParseStats(env.FEEDBACK_KV, request.cf || {}, parseIp, deviceId);
+        if (ctx?.waitUntil) ctx.waitUntil(stats);
+        else await stats;
       }
       return json({ ok: true, ...result });
     }, rl.admittedAt + RL_COOLDOWN_SECS * 1000);
@@ -1744,7 +1732,7 @@ function createParseLog(site, opts) {
     if (await check(request, env, ctx)) return blockedResponse();
     return run();
   }
-  // 用法：return pl.wrap(request, env, ctx, () => handleParse(request, env));  handleParse 里过了人机验证和频控后调 plPass(request)，
+  // 用法：return pl.wrap(request, env, ctx, () => handleParse(request, env, ctx));  handleParse 里过了人机验证和频控后调 plPass(request)，
   // 解析成功拿到结果后调 plMeta(request, { cover, title, media })
   async function wrap(request, env, ctx, run) {
     if (plIsPreview(request, env)) return plPreviewResponse();
@@ -2411,7 +2399,7 @@ const app = {
     const url = new URL(request.url);
     const chatResp = await liveChat.handle(request, env, ctx);
     if (chatResp) return chatResp;
-    if (url.pathname === '/api/parse') return pl.wrap(request, env, ctx, () => handleParse(request, env));
+    if (url.pathname === '/api/parse') return pl.wrap(request, env, ctx, () => handleParse(request, env, ctx));
     if (url.pathname === '/api/media') return pl.guard(request, env, ctx, () => handleMedia(request));
     if (url.pathname === '/api/diag') return handleDiag(request, env);
     // Turnstile 公开 site key 下发（没配就返回空，前端据此跳过）
