@@ -74,3 +74,41 @@ test('a truncated legacy response cannot complete or be shared',async()=>{
   assert.doesNotMatch(p.status.textContent,/100%/);
   assert.equal(p.shared.length,0);
 });
+
+test('click does not wait for the size probe to finish',async()=>{
+  const p=setup(response());
+  p.context.currentData._sizeP=new Promise(()=>{});
+  const action=p.download();
+  await flush();
+  assert.equal(p.requests.length,1);
+  await action;
+  await p.click('share');
+  assert.equal(p.shared[0].size,2048);
+});
+
+test('gallery keeps source order with at most three concurrent requests',async()=>{
+  const p=setup(), c=p.context;
+  let active=0, max=0;
+  c.fetch=async url=>{
+    active++; max=Math.max(max, active);
+    await flush();
+    if(url.endsWith('0')) await flush();
+    active--;
+    const size = 1024+Number(url.at(-1));
+    return new Response(new Uint8Array(size), {headers:{'content-type':'image/png'}});
+  };
+  const files=await c.prepareImages(Array.from({length:7},(_,i)=>({url_png:String(i)})),'photo');
+  assert.equal(max,3);
+  assert.deepEqual(Array.from(files,f=>f.size),Array.from({length:7},(_,i)=>1024+i));
+  assert.equal(p.timers.size,0);
+});
+
+test('gallery rejects invalid lengths, error pages and oversized files without sharing',async()=>{
+  for(const [type,length] of [['text/html',3],['image/jpeg',4],['image/png',limit+1]]) {
+    const p=setup(), c=p.context;
+    c.fetch=async()=>new Response('bad',{headers:{'content-type':type,'content-length':String(length)}});
+    await assert.rejects(c.prepareImages([{url_png:'photo'}],'photo'));
+    assert.equal(p.shared.length,0);
+    assert.equal(p.timers.size,0);
+  }
+});

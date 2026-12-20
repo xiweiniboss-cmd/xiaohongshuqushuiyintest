@@ -41,7 +41,7 @@ async function page(t, initial = counts(1), time = '12:00:00') {
   const context = {
     document, window: { addEventListener: listen, showOriginalWork: noop },
     Date, setTimeout, clearTimeout, AbortController, URL, crypto, $: get,
-    toast: noop,
+    toast: noop, closeSheet: noop, pendingProbe: null,
     deviceId: '', jxParseHeaders: headers => headers || {}, renderResult() { state.rendered++; },
     JxTsParse: { token: verify, remove: noop },
     async fetch(url, options = {}) {

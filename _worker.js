@@ -1129,18 +1129,22 @@ async function handleMedia(request) {
   try {
     // 转发合法的 Range（拖进度条 / 大小探测）；手动跟随跳转，每一跳都重新校验域名
     const range = request.headers.get('range') || '';
-    const okRange = /^bytes=\d*-\d*(,\s*\d*-\d*)*$/.test(range);
+    const okRange = /^bytes=(?:\d+-\d*|-\d+)$/.test(range);
+    const rangeHeaders = okRange ? { Range: range } : {};
+    const ifRange = request.headers.get('If-Range');
+    if (okRange && ifRange && ifRange.length <= 512) rangeHeaders['If-Range'] = ifRange;
     let cur = target;
     let resp = null;
     for (let i = 0; i < 4; i++) {
       resp = await fetch(cur, {
         method: isHead ? 'HEAD' : 'GET',
-        headers: { 'User-Agent': UA_PC, Referer: 'https://www.xiaohongshu.com/', Accept: '*/*', ...(okRange ? { Range: range } : {}) },
+        headers: { 'User-Agent': UA_PC, Referer: 'https://www.xiaohongshu.com/', Accept: '*/*', 'Accept-Encoding': 'identity', ...rangeHeaders },
         redirect: 'manual',
         signal: ctrl.signal,
       });
       const loc = resp.headers.get('location');
       if (resp.status >= 300 && resp.status < 400 && loc) {
+        await resp.body?.cancel().catch(()=>{});
         const next = new URL(loc, cur);
         if (!/^https?:$/.test(next.protocol) || !hostMatches(next.hostname, XHS_MEDIA_HOSTS))
           return new Response('host not allowed', { status: 403 });
@@ -1150,11 +1154,15 @@ async function handleMedia(request) {
       break;
     }
     if (resp && resp.status === 416) {
+      await resp.body?.cancel().catch(()=>{});
       const h416 = new Headers({ 'Cache-Control': 'no-store' });
       if (resp.headers.get('content-range')) h416.set('Content-Range', resp.headers.get('content-range'));
       return new Response(null, { status: 416, headers: h416 });
     }
-    if (!resp || !(resp.ok || resp.status === 206) || (!resp.body && !isHead)) return new Response(`upstream ${resp ? resp.status : 0}`, { status: 502 });
+    if (!resp || !(resp.ok || resp.status === 206) || (!resp.body && !isHead)) {
+      await resp?.body?.cancel().catch(()=>{});
+      return new Response(`upstream ${resp ? resp.status : 0}`, { status: 502 });
+    }
     // 只转发必要的响应头（不再原样转发 set-cookie 等）
     const headers = new Headers();
     for (const k of ['content-type', 'content-length', 'accept-ranges', 'content-range', 'last-modified', 'etag'])
@@ -1168,6 +1176,9 @@ async function handleMedia(request) {
       headers.set('Cache-Control', 'public, max-age=3600');
     }
     if (isHead) { try { if (resp.body) await resp.body.cancel(); } catch {} }
+    if ((resp.headers.get('content-encoding') || 'identity').toLowerCase() !== 'identity') {
+      for (const key of ['etag','last-modified','content-length','accept-ranges']) headers.delete(key);
+    }
     return new Response(isHead ? null : resp.body, { status: resp.status === 206 ? 206 : 200, headers });
   } catch {
     return new Response('proxy error', { status: 502 });
