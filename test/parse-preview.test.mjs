@@ -91,3 +91,24 @@ test('网关直接返回非 JSON 的 429 仍给出上游限流提示', async () 
   const row = d1.db.prepare('SELECT reason FROM parse_log').get();
   assert.match(row.reason, /rate_limit:429/);
 });
+
+test('upstream outages and unreadable responses stop after one paid request', async () => {
+  for (const status of [500,503,200]) {
+    const d1 = fakeD1(true);
+    let calls = 0;
+    const result = await run(d1,null, () => { calls++; return new Response('bad gateway',{status}); });
+    assert.equal(calls,1);
+    assert.equal(result.status,502);
+    assert.equal(d1.db.prepare('SELECT ok FROM parse_log').get().ok,0);
+  }
+});
+
+test('a valid reply without media can still use the distinct detail fallback', async () => {
+  let calls = 0;
+  const result = await run(fakeD1(true),null, () => {
+    calls++;
+    return Response.json({code:2000,data:calls===1 ? {} : {images_list:['https://sns-img-qc.xhscdn.com/a']}});
+  });
+  assert.equal(calls,2);
+  assert.equal(result.status,200);
+});
