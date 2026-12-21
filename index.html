@@ -7,8 +7,8 @@
 <title>小红书无水印解析</title>
 <meta name="description" content="粘贴小红书分享链接，保存笔记里的原图和无水印视频。">
 <meta name="theme-color" content="#f4eedc">
-<script src="/skins.js?v=perf1"></script>
-<script defer src="/video-save.js?v=8"></script>
+<script src="/skins.js?v=perf2"></script>
+<script defer src="/video-save.js?v=9"></script>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23141415'/%3E%3Cpath d='M14 24V14h10M40 14h10v10M50 40v10H40M24 50H14V40' fill='none' stroke='%23FF2442' stroke-width='4'/%3E%3Cpath d='M27 22v20l16-10z' fill='%23FF2442'/%3E%3C/svg%3E">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="小红书无水印解析">
@@ -563,7 +563,7 @@ var JxTs = (function(){
     return scriptP;
   }
   function make(boxId){
-    var wid = null, waiters = [];
+    var wid = null, waiters = [], generation = 0;
     function flush(ok, val){ var w = waiters; waiters = []; w.forEach(function(f){ ok ? f[0](val) : f[1](val); }); }
     // 取一个可用 token：需要时渲染组件并等验证完成；后端没配公钥时返回 ''
     function token(){
@@ -579,11 +579,13 @@ var JxTs = (function(){
               if (!box) { fail(new Error('人机验证组件加载失败，请刷新页面重试')); return; }
               box.style.display = '';
               try {
+                var epoch = ++generation;
                 wid = turnstile.render(box, {
                   sitekey: k, theme: document.documentElement.dataset.skin === 'paper' ? 'light' : 'dark', language: 'zh-cn',
-                  callback: function(t){ flush(true, t); },
-                  'error-callback': function(){ flush(false, new Error('人机验证出错，请再点一次')); return true; },
-                  'expired-callback': function(){ try { turnstile.reset(wid); } catch (e) {} }
+                  callback: function(t){ if (epoch === generation) flush(true, t); },
+                  'error-callback': function(){ if (epoch === generation) flush(false, new Error('人机验证出错，请再点一次')); return true; },
+                  'expired-callback': function(){ if (epoch === generation) flush(false, new Error('人机验证已过期，请重试')); },
+                  'timeout-callback': function(){ if (epoch === generation) flush(false, new Error('人机验证已超时，请重试')); }
                 });
               } catch (e) { fail(new Error('人机验证组件加载失败，请刷新页面重试')); return; }
             } else {
@@ -599,6 +601,8 @@ var JxTs = (function(){
     // token 只能用一次：请求发出后重置，下次会重新验证（通常无感自动完成）
     function used(){ if (wid !== null) { try { turnstile.reset(wid); } catch (e) {} } }
     function remove(){
+      generation++;
+      waiters = [];
       if (wid === null) return;
       try { turnstile.remove(wid); } catch (e) {}
       wid = null;
@@ -990,6 +994,8 @@ async function doParse() {
   if ($('parseBtn').disabled) return;
   const text = $('linkInput').value.trim();
   if (!text) { toast('请先粘贴小红书分享链接'); return; }
+  const op = globalThis.JxParseFetch?.begin?.(text);
+  if (op === null) return;
   closeSheet();
   pendingProbe?.abort();
   window.JxVideoSave?.reset?.();
@@ -1002,13 +1008,14 @@ async function doParse() {
   try {
     $('statusText').textContent = '人机验证中…';
     const tsToken = await JxTsParse.token();
+    if (op && !op.current()) return;
     $('statusText').textContent = '正在解析，请稍候…';
     let apiUrl = '/api/parse?url=' + encodeURIComponent(text);
     if (deviceId) apiUrl += '&deviceId=' + encodeURIComponent(deviceId);
     var headers = jxParseHeaders();
     if (tsToken) headers['X-Turnstile-Token'] = tsToken;
     attempt = quotaSync.begin();
-    const r = await (globalThis.JxParseFetch || fetch)(apiUrl, { signal: attempt.signal, headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() } });
+    const r = await (op ? op.fetch : fetch)(apiUrl, { signal: attempt.signal, headers: { ...headers, 'Idempotency-Key': crypto.randomUUID() } });
     const ct = r.headers.get('content-type') || '';
     const bodyText = await r.text();
     // Safari 对非 JSON 调用 .json() 会报看不懂的英文错，这里先拦截并给中文指引
@@ -1023,6 +1030,7 @@ async function doParse() {
     }
     attempt.received(r, typeof data?.ok === 'boolean');
     if (!data.ok) throw new Error(data.error || '解析失败');
+    if (op && !op.current()) return;
     currentData = data;
     renderResult(data);
     try { if (window.JiexiHistory) window.JiexiHistory.add({ url: text, title: data.title || data.desc, cover: data.cover || (data.images && data.images[0] && (data.images[0].url_webp || data.images[0].url)) || '' }); } catch(e){}
@@ -1036,6 +1044,7 @@ async function doParse() {
   } catch (e) {
     toast('解析失败：' + (e.message || e), 4200);
   } finally {
+    op?.finish();
     attempt?.finish();
     JxTsParse.remove();
     $('status').style.display = 'none';
@@ -1162,7 +1171,7 @@ $('pasteBtn').onclick = async () => {
   try {
     const t = await navigator.clipboard.readText();
     if (t) {
-      $('linkInput').value = t;
+      $('linkInput').value = t; globalThis.JxParseFetch?.edited?.();
       const paste = $('pasteBtn');
       paste.dataset.pasted = '';
       clearTimeout(paste.confirmTimer);

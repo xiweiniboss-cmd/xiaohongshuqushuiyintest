@@ -121,6 +121,7 @@
     };
     select('#coastClear').onclick = () => {
       input.value = '';
+      input.dispatchEvent(new Event('input', {bubbles:true}));
       input.focus();
     };
     select('#coastHistory').onclick = () => {
