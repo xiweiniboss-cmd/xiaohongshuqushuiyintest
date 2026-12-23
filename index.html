@@ -8,7 +8,7 @@
 <meta name="description" content="粘贴小红书分享链接，保存笔记里的原图和无水印视频。">
 <meta name="theme-color" content="#f4eedc">
 <script src="/skins.js?v=perf2"></script>
-<script defer src="/video-save.js?v=9"></script>
+<script defer src="/video-save.js?v=10"></script>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23141415'/%3E%3Cpath d='M14 24V14h10M40 14h10v10M50 40v10H40M24 50H14V40' fill='none' stroke='%23FF2442' stroke-width='4'/%3E%3Cpath d='M27 22v20l16-10z' fill='%23FF2442'/%3E%3C/svg%3E">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="小红书无水印解析">
@@ -131,8 +131,9 @@ video.preview{ width:100%; border-radius:8px; background:#111; margin-top:16px; 
 .sheet h3{ margin:0 0 4px; font-size:17px; font-weight:600; line-height:24px; }
 .sheet p{ font-size:14px; color:var(--text-2); line-height:22px; margin:0 0 16px; }
 .sheet .prog{ font-size:13px; line-height:20px; color:var(--text-2); margin-bottom:12px; min-height:20px; font-variant-numeric:tabular-nums; }
-.sheet .prog .track{ height:4px; border-radius:2px; background:var(--raised); overflow:hidden; margin-bottom:8px; }
-.sheet .prog .bar{ height:100%; width:0%; background:var(--text); transition:width .15s linear; }
+.sheet #sheetTrack{ margin-bottom:8px; }
+.sheet :where(#sheetTrack){ height:12px; border-radius:12px; background:var(--raised); }
+.sheet :where(#sheetFill){ height:100%; background:var(--text); border-radius:inherit; }
 
 /* 可露希尔桌宠 + 气泡 + 在线对话抽屉 */
 #clPetWrap{ position:fixed; right:12px; bottom:calc(16px + env(safe-area-inset-bottom)); z-index:42; display:flex; flex-direction:column; align-items:flex-end; pointer-events:none; }
@@ -504,6 +505,7 @@ body {
   <div class="sheet">
     <h3 id="sheetTitle">保存无水印文件</h3>
     <p id="sheetDesc"></p>
+    <div class="jx-track" id="sheetTrack" hidden><div id="sheetFill" class="jx-fill" role="progressbar" aria-label="下载进度"></div></div>
     <div class="prog" id="sheetProg"></div>
     <div class="row">
       <button class="btn-ghost" id="sheetCancel">取消</button>
@@ -645,6 +647,7 @@ function openSheet(title, desc, confirmText, action) {
   cancelTransfer?.();
   $('sheetTitle').textContent = title;
   $('sheetDesc').textContent = desc;
+  $('sheetTrack').hidden = true;
   $('sheetProg').textContent = '';
   $('sheetConfirm').textContent = confirmText || '开始下载';
   $('sheetConfirm').disabled = false;
@@ -728,18 +731,22 @@ async function fetchBlob(url, onProgress) {
   }
 }
 function fmtMB(b){ return (b/1048576).toFixed(1) + ' MB'; }
-function setSheetProg(received, total){
-  const prog = document.getElementById('sheetProg');
-  if (total > 0) {
-    const pct = Math.min(99, Math.floor(received / total * 100));
-    prog.innerHTML = '<div class="track"><div class="bar" style="width:' + pct + '%"></div></div>' +
-      '<div>正在获取视频…' + pct + '%（' + fmtMB(received) + ' / ' + fmtMB(total) + '）</div>';
-  } else if (received > 0) {
-    prog.innerHTML = '<div class="track"><div class="bar" style="width:100%;opacity:.4"></div></div>' +
-      '<div>正在获取视频…已接收 ' + fmtMB(received) + '</div>';
-  } else {
-    prog.innerHTML = '<div class="track"><div class="bar" style="width:0%"></div></div><div>正在获取视频…</div>';
+function drawSheetProgress(pct) {
+  const bar = $('sheetFill');
+  $('sheetTrack').hidden = false;
+  if (window.JxVideoSave?.progress) window.JxVideoSave.progress(bar, pct);
+  else {
+    if (pct == null) bar.removeAttribute('aria-valuenow');
+    else bar.setAttribute('aria-valuenow', pct);
+    bar.style.width = (pct || 0) + '%';
   }
+}
+function setSheetProg(received, total){
+  const pct = total > 0 ? Math.min(99, Math.floor(received / total * 100)) : null;
+  drawSheetProgress(pct);
+  $('sheetProg').textContent = '正在获取视频…' + (total > 0
+    ? pct + '%（' + fmtMB(received) + ' / ' + fmtMB(total) + '）'
+    : received ? '已接收 ' + fmtMB(received) : '');
 }
 
 // 调起 iOS 系统分享（可保存到相册 / 文件），不支持则抛错走兜底
@@ -810,7 +817,11 @@ async function prepareImages(images, title, firstIndex = 0) {
         if (!size || (total && size !== total)) throw Error('图片不完整');
         files[i] = new File(chunks, cleanName(title) + '_' + (firstIndex + i + 1) + '.png',
           {type:type.startsWith('image/') ? type : 'image/png'});
-        if (!ctrl.signal.aborted) $('sheetProg').textContent = '已获取 ' + (++completed) + ' / ' + images.length + ' 张';
+        if (!ctrl.signal.aborted) {
+          completed++;
+          drawSheetProgress(Math.floor(completed * 100 / images.length));
+          $('sheetProg').textContent = '已获取 ' + completed + ' / ' + images.length + ' 张';
+        }
       } catch (error) {
         throw Error('第 ' + (firstIndex+i+1) + ' 张获取失败，' + error.message);
       } finally {
@@ -821,6 +832,7 @@ async function prepareImages(images, title, firstIndex = 0) {
     }
   }
   try {
+    drawSheetProgress(null);
     const concurrency = navigator.connection?.saveData ? 1 : 3;
     await Promise.all(Array.from({length:Math.min(images.length,concurrency)}, collect));
     if (ctrl.signal.aborted) throw Error('下载已取消');
@@ -964,6 +976,7 @@ async function downloadVideo() {
         if (action !== sheetAction || currentData !== data) return;
         if (!blob) return nativeVideoDownload(url, name);
         file = new File([blob], name, { type: 'video/mp4' });
+        drawSheetProgress(100);
         if (await systemShare([file], currentData.title)) toast('已调起系统分享');
       } catch (e) {
         if (action !== sheetAction || currentData !== data) return;
