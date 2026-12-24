@@ -35,6 +35,15 @@ function ipLimitKey(ip) {
 // 缺少 PARSE_DB 同样拒绝；本地测试需提供 D1，预览不再回退 KV。
 const RL_COOLDOWN_SECS = 60;
 const RL_DAILY_LIMIT = 30;
+// Use the Beijing admission day even if settlement crosses midnight.
+// SQLite comparisons require a finite bound. Keep counters and cooldowns intact.
+function christmasUnlimited(day) {
+  return day >= '2026-12-25' && day <= '2027-01-01';
+}
+function parseLimit(day) {
+  return christmasUnlimited(day) ? Number.MAX_SAFE_INTEGER : RL_DAILY_LIMIT;
+}
+
 const RL_TIMEOUT_MS = 2000;
 function rlDate(now = Date.now()) {
   return new Date(now + 8 * 3600 * 1000).toISOString().slice(0, 10);
@@ -57,6 +66,7 @@ async function rateTake(env, site, rawIp, limit = RL_DAILY_LIMIT, cooldownSecs =
   const ip = ipLimitKey(rawIp);
   if (!ip) return RL_BUSY;
   const now = Date.now();
+  limit = parseLimit(rlDate(now));
   const prefix = site + ':' + ip + ':';
   const k = prefix + rlDate(now);
   const cutoff = now - cooldownSecs * 1000;
@@ -83,7 +93,7 @@ async function rateConfirm(env, { key, admittedAt }) {
   try {
     const row = await rlWithTimeout(env.PARSE_DB.prepare(
       'UPDATE rate_counter SET n = n + 1 WHERE k = ? AND n < ? RETURNING n'
-    ).bind(key, RL_DAILY_LIMIT).first(), RL_TIMEOUT_MS);
+    ).bind(key, parseLimit(rlDate(admittedAt))).first(), RL_TIMEOUT_MS);
     if (row) return { ok: true };
     const now = Date.now();
     const denied = rlDeny(now, 0, RL_DAILY_LIMIT);
@@ -1079,7 +1089,7 @@ async function handleParse(request, env, ctx) {
   const rl = await rateTake(env, 'xhs', parseIp, RL_DAILY_LIMIT, task.renew ? 0 : RL_COOLDOWN_SECS);
   if (!rl.ok) return parseRateError(rl);
 
-    const response = await withSuccessSlot(env.PARSE_DB, rl.key, RL_DAILY_LIMIT, async () => {
+    const response = await withSuccessSlot(env.PARSE_DB, rl.key, parseLimit(rl.key.slice(-10)), async () => {
       plPass(request); // 人机验证 + 冷却 + 每日次数都过了：这次解析才记进 D1 parse_log
       const result = await parseShareViaRedFox(shareText, { apiKey, guardedFetch: redfoxClient(request, env, 'xhs', shareText, ctx, clock) }, debug, trace, env, ctx);
       const completed = task.renew ? {ok:true} : await rateConfirm(env, rl);
@@ -1485,7 +1495,9 @@ async function handleParseQuota(request, env) {
   const DAILY_LIMIT = RL_DAILY_LIMIT;
   const used = await rateUsed(env, 'xhs', request.headers.get('cf-connecting-ip') || '');
   if (used === null) return json({ok:false,error:RL_BUSY.msg},503);
-  return json({ ok: true, limit: DAILY_LIMIT, used, remaining: Math.max(0, DAILY_LIMIT - used) });
+  return json(christmasUnlimited(rlDate())
+    ? { ok: true, unlimited: true, limit: null, used, remaining: null }
+    : { ok: true, limit: DAILY_LIMIT, used, remaining: Math.max(0, DAILY_LIMIT - used) });
 }
 
 /* ================= 数据总览 ================= */
