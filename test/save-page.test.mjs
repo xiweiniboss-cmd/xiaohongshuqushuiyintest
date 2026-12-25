@@ -112,3 +112,30 @@ test('gallery rejects invalid lengths, error pages and oversized files without s
     assert.equal(p.timers.size,0);
   }
 });
+
+test('lazy size check and fallback retain the current media ETag', async () => {
+  for (const legacy of [false, true]) {
+    const media = response(1, [], 206);
+    media.headers.set('Content-Range', 'bytes 0-0/2048');
+    media.headers.set('ETag', '"current"');
+    const p = setup(media);
+    const c = p.context;
+    c.currentData = { type: 'video', title: "a'b", video_url: c.url };
+    c.requestAnimationFrame = () => {};
+    runInNewContext(html.slice(html.indexOf('function esc(s)'), html.indexOf('// ---------- 灯箱')), c);
+    c.renderResult(c.currentData);
+    await flush();
+    assert.equal(p.requests.length, 0);
+    assert.match(p.get('result').innerHTML, /a&#39;b/);
+    if (legacy) {
+      delete c.window.JxVideoSave;
+      await c.downloadVideo();
+    } else {
+      await p.get('checkSizeBtn').click();
+    }
+    assert.equal(p.requests.length, 1);
+    assert.equal(p.requests[0].opts.headers.Range, 'bytes=0-0');
+    assert.equal(c.currentData._videoETag, '"current"');
+    assert.equal(c.currentData._videoSize, 2048);
+  }
+});

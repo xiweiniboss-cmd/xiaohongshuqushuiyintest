@@ -119,7 +119,9 @@ test('前端页面已移除旧反馈表单并接入洛茜和可露希尔共用�
   assert.ok(!html.includes('/api/feedback'), '旧反馈接口调用应已删除');
   assert.match(html, /src="\/pet-chat\.js(?:\?[^"]+)?"/, '应引入共用 pet-chat.js');
   assert.ok(petJs.includes('/rossi-pet.svg'), '应提供洛茜桌宠');
-  assert.match(readFileSync(new URL('../rossi-pet.svg', import.meta.url), 'utf8'), /<animateTransform\b/);
+  const sprite = readFileSync(new URL('../rossi-pet.svg', import.meta.url), 'utf8');
+  assert.match(sprite, /<animate attributeName="y"/, '保留眨眼');
+  assert.doesNotMatch(sprite, /<animateTransform\b/, '移除持续重绘的全身形变');
   assert.ok(petJs.includes('博士，遇到什么问题了吗？'), '应包含可露希尔提示语');
   assert.ok(petJs.includes('我需要反馈'), '应包含我需要反馈按钮');
   assert.ok(petJs.includes('/api/turnstile-key'), '应包含发消息前人机验证');
