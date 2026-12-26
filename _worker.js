@@ -842,8 +842,6 @@ async function redfoxPost(path, { apiKey, guardedFetch }, body, trace) {
     });
     http = resp.status;
     if (http >= 500) throw redfoxFailure('unavailable', '上游服务暂不可用');
-    if (http === 401) throw redfoxFailure('auth', 'RedFoxHub API Key 无效');
-    if (http === 429) throw redfoxFailure('rate_limit', 'RedFoxHub 请求太频繁');
     let j;
     try {
       j = await resp.json();
@@ -854,13 +852,6 @@ async function redfoxPost(path, { apiKey, guardedFetch }, body, trace) {
       throw redfoxFailure('invalid_response', 'RedFoxHub 返回了无效数据');
     const wireCode = j.code;
     if (/^[0-9]{1,6}$/.test(String(wireCode))) code = Number(wireCode);
-    const msg = String(j.msg || j.message || '');
-    if (code === 401 || code === 4001)
-      throw redfoxFailure('auth', 'RedFoxHub 鉴权失败');
-    if (/余额不足|balance.{0,12}insufficient|insufficient.{0,12}balance|欠费/i.test(msg))
-      throw redfoxFailure('balance', 'RedFoxHub 余额不足');
-    if (http === 403)
-      throw redfoxFailure('permission', 'RedFoxHub 拒绝此接口请求');
     if (!resp.ok || (wireCode && code !== 2000 && code !== 0))
       throw redfoxFailure('rejected', 'RedFoxHub 未接受此次解析请求');
     trace?.push(stage + ':ok:' + http + ':' + (code ?? '-'));
@@ -1038,7 +1029,7 @@ async function parseShareViaRedFox(shareText, apiKey, debug, trace, env, ctx) {
       return String(u).slice(0, 60);
     }
   };
-  const tryDownload = async (label, url) => {
+  const tryDownload = async url => {
     let data;
     try {
       data = await redfoxPost('/story/api/parseWork/videoDownload/xhs', apiKey, { url }, trace);
@@ -1071,7 +1062,7 @@ async function parseShareViaRedFox(shareText, apiKey, debug, trace, env, ctx) {
       };
       dbg.push({ url: shortU(url), ok2000: true, shape: shape(data, 0) });
     }
-    if (!data || typeof data !== 'object') throw new Error(label + '未返回媒体地址');
+    if (!data || typeof data !== 'object') throw new Error('未返回媒体地址');
     const title = cleanTitle(data.title || data.desc, 'xhs_note');
     const desc = String(data.desc || data.content || data.title || '');
     const vurl = isImageNote ? '' : extractVideoUrl(data);
@@ -1080,9 +1071,9 @@ async function parseShareViaRedFox(shareText, apiKey, debug, trace, env, ctx) {
     const images = extractImages(data, !isImageNote);
     if (images.length)
       return { type: 'image', note_id: extractNoteId(url) || '', title, desc, cover: pickCover(data), images };
-    throw new Error(label + '未返回媒体地址');
+    throw new Error('未返回媒体地址');
   };
-  const stopRetry = (e) => ['auth', 'balance', 'rate_limit', 'unavailable', 'permission', 'invalid_response', 'timeout', 'network'].includes(e.redfoxFailure);
+  const stopRetry = (e) => ['unavailable', 'invalid_response', 'timeout', 'network'].includes(e.redfoxFailure);
 
   // 先免费拿 noteId 和完整跳转 URL（只看跳转第一跳，不走到登录页；完整 URL 自带 xsec_token）
   let noteId = extractNoteId(originalUrl);
@@ -1160,7 +1151,7 @@ async function parseShareViaRedFox(shareText, apiKey, debug, trace, env, ctx) {
   const detailCalls = noteId ? (isImageNote && token ? 2 : 1) : 0;
   for (const u of urls.slice(0, 4 - detailCalls)) {
     try {
-      return await track(isImageNote?'xhs_image_media':'xhs_media',()=>tryDownload('', u));
+      return await track(isImageNote?'xhs_image_media':'xhs_media',()=>tryDownload(u));
     } catch (e) {
       if (e.protectedStatus || stopRetry(e)) throw e;
       errors.push('下载接口：' + e.message);
@@ -1270,15 +1261,9 @@ async function handleParse(request, env, ctx, reqUrl, body) {
   } catch (e) {
     const out = { ok: false, error: '解析失败，请检查分享链接或稍后重试' };
     if (e.imageNote) out.error = '已识别为小红书图文笔记，但上游未返回可下载的图片';
-    const upstreamMessages = {
-      auth: '解析服务的上游凭证验证失败，请联系站长',
-      balance: '解析服务的上游余额不足，请联系站长',
-      rate_limit: '上游解析服务暂时限流，请稍后重试',
-    };
-    if (upstreamMessages[e.redfoxFailure]) out.error = upstreamMessages[e.redfoxFailure];
     if (e.debug) out.debug = e.debug;
     if (trace.length) PL_FAILURE_TRACE.set(request, 'XHS ' + trace.join(' / '));
-    return json(out, e.redfoxFailure === 'rate_limit' ? 429 : e.redfoxFailure ? 502 : 422);
+    return json(out, e.redfoxFailure ? 502 : 422);
   }
 }
 
@@ -1688,12 +1673,12 @@ function plCleanUrl(text) {
   return m ? plCleanOne(m[0]) : '';
 }
 // 失败原因里出现的链接也去掉令牌（上游报错经常把请求地址连同令牌一起带出来）
-function plScrub(text, max) {
+function plScrub(text) {
   const s = String(text == null ? '' : text).replace(PL_URL_RE, (m) => {
     const tail = (m.match(/[),.;!?\]}>»」』】，。；：？！）、]+$/) || [''])[0];
     return (plCleanOne(m) || '[链接]') + tail;
   });
-  return s.replace(/\s+/g, ' ').trim().slice(0, max || 160);
+  return s.replace(/\s+/g, ' ').trim().slice(0, 160);
 }
 async function plInput(request) {
   const u = new URL(request.url);
@@ -1711,7 +1696,7 @@ function plFlag(v) {
 }
 function plIsPreview(request, env) {
   if (env && plFlag(env.PARSE_ON_PREVIEW)) return false;
-  let h = '';
+  let h;
   try { h = new URL(request.url).hostname.toLowerCase(); } catch { return false; }
   return /\.pages\.dev$/.test(h) && h.split('.').length > 3;
 }
@@ -1808,7 +1793,7 @@ function createParseLog(site, opts) {
   }
   const blockedResponse = () => plJson({ ok: false, code: -1, error: PL_BLOCK_MSG, msg: PL_BLOCK_MSG }, 403);
   async function check(request, env, ctx) {
-    let hit = '';
+    let hit;
     try { hit = await blockedBy(env, ctx, plIp(request), plDevice(request), plFp(request)); } catch { hit = ''; }
     return hit;
   }
@@ -1868,7 +1853,7 @@ function createParseLog(site, opts) {
     } catch {}
     return resp;
   }
-  return { wrap, guard, isBlocked, write, _cache: cache };
+  return { wrap, guard, isBlocked };
 }
 // ==== parse-log v3 END ====
 // 只记有效链接：和 handleParse 开头的本地校验同一套判断（空 / 不是本站链接 → 站点自己 400，不记）
@@ -2061,8 +2046,8 @@ function createLiveChat(site, opts = {}) {
     let cache = blockCaches.get(db);
     if (!cache) blockCaches.set(db, cache = new Map());
     const key = JSON.stringify([ip,dev,f]);
-    const hit = cache.get(key);
-    if (!sending && hit && hit.until > now()) return hit.blocked;
+    // Sends always query D1. Keep only the last known decision for read failures.
+    const lastKnown = cache.get(key);
     let timer;
     try {
       const query = db.prepare('SELECT 1 AS hit FROM blocklist WHERE ' + conditions.join(' OR ') + ' LIMIT 1').bind(...values).first();
@@ -2071,10 +2056,10 @@ function createLiveChat(site, opts = {}) {
       })]);
       const blocked = !!row?.hit;
       if (cache.size >= 1024) cache.delete(cache.keys().next().value);
-      cache.set(key, {blocked,until:now()+60000});
+      cache.set(key, blocked);
       return blocked;
     } catch {
-      return hit?.blocked || false;
+      return lastKnown ?? false;
     } finally { clearTimeout(timer); }
   }
 
@@ -2268,7 +2253,7 @@ function createLiveChat(site, opts = {}) {
     }
 
     const ownOrigin = new URL(request.url).origin;
-    let sid = '', token = request.headers.get('X-Chat-Token') || '', body = '', page = '', deviceId = '', file = null;
+    let sid, token = request.headers.get('X-Chat-Token') || '', body, page, deviceId, file = null;
     let tsToken = request.headers.get('X-Turnstile-Token') || '';
     if (isMultipart) {
       let form;
@@ -2382,7 +2367,7 @@ function createLiveChat(site, opts = {}) {
       }
     }
 
-    let msgId = 0;
+    let msgId;
     try {
       const insert = db.prepare(
         "INSERT INTO chat_messages (session_id, sender, body, att_key, att_type, att_name, att_size, created_at) VALUES (?, 'user', ?, ?, ?, ?, ?, ?) RETURNING id"

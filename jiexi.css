@@ -7,7 +7,7 @@
   --paper-surface:#fffcf5; --field-fill:#f8f4ea; --panel-line:#ddd1bc;
   --primary:#68422e; --primary-hover:#4e3021; --on-primary:#fffaf0;
   --panel-shadow:0 18px 45px -24px rgb(76 51 27 / 30%);
-  --text:#2a2118; --text-2:#564736; --muted:#705f49; --faint:#705f49;
+  --text:#2a2118; --text-2:#564736; --muted:#705f49;
   --brand:#9c4c26; --accent:#9c4c26; --accent-press:#823c1d;
   --ease:cubic-bezier(.2,.8,.2,1);
   --mono:ui-monospace, "SF Mono", Menlo, Consolas, monospace;
